@@ -41,7 +41,7 @@ tree-sitter-python = { version = "0.25", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }
 httparse = "1"
-zstd = "0.13"
+zstd = "0.14"
 getrandom = "0.4"
 
 [features]
