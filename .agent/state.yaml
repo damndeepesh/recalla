@@ -1,9 +1,9 @@
 updated: 2026-11-24
 milestone: v0.4 (dev)
-branch: feature/extract-llm
-task: "extract-llm steps 1-8 done, needs review + merge: opt-in LLM extractor via user claude CLI; steps 1-6 done (…, llm::run, extract --llm CLI; LLM candidates are Trust::Untrusted: flag only, never demote existing)"
+branch: dev
+task: "extract-llm squash-merged into dev (local, not pushed); next: pack-quality, harnesses"
 plan: .agent/plans/extract-llm.md
-status: in_progress
+status: ready
 done:
   - "dogfood 2026-11-26: fix/extract-skip-pasted (d7e63b4, check green, unmerged): pasted_content no longer mined (a CI log line became a preference). Findings: installed binary is 0.3.0 (stale); pack is mostly bare procedures + context-free decisions; real design knowledge (extract-llm spike/verdict) never reaches memory"
   - "0.3.2 prepped on chore/release-0.3.2 (exe-path fix, Windows zip, opencode); NOT published, needs owner go"
