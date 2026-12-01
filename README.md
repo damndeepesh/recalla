@@ -104,7 +104,7 @@ Measured on an Apple M2, reproducible from a checkout:
 
 ## Known limits
 
-- **Extraction is rule-based.** It is precise but misses implicit rules, and it can still pick up a stray sentence. Check what it found with `recalla search`. To drop a wrong memory, run `recalla forget <id>` (reversible with `recalla confirm <id>`). Please [open an issue](https://github.com/damndeepesh/recalla/issues) for anything it gets wrong.
+- **Extraction is rule-based by default.** It is precise but misses implicit rules (`recalla extract --llm` adds an opt-in model pass that writes fuller, self-contained memories), and it can still pick up a stray sentence. Check what it found with `recalla search`. To drop a wrong memory, run `recalla forget <id>` (reversible with `recalla confirm <id>`). Please [open an issue](https://github.com/damndeepesh/recalla/issues) for anything it gets wrong.
 - **Anchors need code to anchor to.** A memory is anchored when it names a symbol that exists in a file from the same session (or a file path in its text). Prose-only histories produce few anchors.
 - **Claude Code gets the hooks.** Codex and opencode are covered by `backfill` and by MCP; native hooks for them are on the roadmap. For opencode, add `"mcp": {"recalla": {"type": "local", "command": ["recalla", "mcp"], "enabled": true}}` to `opencode.json` (format from opencode's docs; not auto-written).
 - **English only** for extraction phrases.
@@ -173,7 +173,7 @@ Limits: it runs only while the command is running, it is local only (no remote o
 
 ## Privacy and security
 
-- **Local only.** No network calls and no LLM calls in the default build. Your history never leaves your machine.
+- **Local only.** No network calls and no LLM calls in the default build. Your history never leaves your machine. The optional `extract --llm` pass is the one exception: it sends redacted history to your own `claude` CLI, only after an estimate and your confirmation (D-033).
 - **Redact before persist.** Secrets are scrubbed in three layers before any text is stored:
   1. Known credential formats
   2. Values of secret-bearing keys, headers and CLI flags

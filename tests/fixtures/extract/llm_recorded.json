@@ -1,0 +1,91 @@
+{
+  "_doc": "Recorded claude answers for tests/extract_eval_llm.rs, keyed by the first event of each chunk. Rewrite with RECORD=1.",
+  "answers": {
+    "user: Let's add rate limiting to the public API. Always use the token bucket in ": {
+      "memories": [
+        {
+          "kind": "preference",
+          "text": "Use the existing token bucket in src/limits/bucket.rs for rate limiting instead of writing a new limiter.",
+          "confidence": 0.9,
+          "event": 0
+        },
+        {
+          "kind": "decision",
+          "text": "Rate limits for the public API apply per API key rather than per IP, because mobile clients share carrier NAT addresses.",
+          "confidence": 0.9,
+          "event": 2
+        },
+        {
+          "kind": "preference",
+          "text": "Never log request bodies, because they can contain customer data.",
+          "confidence": 0.9,
+          "event": 3
+        },
+        {
+          "kind": "gotcha",
+          "text": "`Window` was renamed to `SlidingWindow` in the limits module; importing `crate::limits::Window` fails with E0432, so use `SlidingWindow`.",
+          "confidence": 0.8,
+          "event": 5
+        },
+        {
+          "kind": "procedure",
+          "text": "Run `cargo clippy` before every commit.",
+          "confidence": 0.9,
+          "event": 6
+        }
+      ]
+    },
+    "user: Make sure every job is idempotent; we rerun failed batches automatically.\n": {
+      "memories": [
+        {
+          "kind": "preference",
+          "text": "Make every job idempotent because failed batches are rerun automatically.",
+          "confidence": 0.95,
+          "event": 0
+        },
+        {
+          "kind": "decision",
+          "text": "Use Parquet instead of CSV for intermediate files because the schema has nested fields.",
+          "confidence": 0.7,
+          "event": 1
+        },
+        {
+          "kind": "gotcha",
+          "text": "Default the region column to 'unknown' because the upstream export drops it for archived accounts, which otherwise causes KeyError: 'region'.",
+          "confidence": 0.9,
+          "event": 3
+        },
+        {
+          "kind": "preference",
+          "text": "Never write to the production bucket from a laptop.",
+          "confidence": 0.95,
+          "event": 4
+        },
+        {
+          "kind": "fact",
+          "text": "Jobs retry three times with exponential backoff starting at 30 seconds.",
+          "confidence": 0.6,
+          "event": 6
+        },
+        {
+          "kind": "preference",
+          "text": "Ask the user before proceeding when the schema is unknown instead of guessing.",
+          "confidence": 0.95,
+          "event": 7
+        },
+        {
+          "kind": "fact",
+          "text": "The warehouse runs on Postgres 16, not Postgres 15.",
+          "confidence": 0.95,
+          "event": 8
+        },
+        {
+          "kind": "decision",
+          "text": "Partition the warehouse daily by event date because queries always filter by day.",
+          "confidence": 0.7,
+          "event": 9
+        }
+      ]
+    }
+  }
+}

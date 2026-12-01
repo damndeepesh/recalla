@@ -127,6 +127,12 @@ flowchart LR
 - Eval gate: `tests/extract_eval.rs` over 11 synthetic sessions / 52 labels requires zero false positives. Real-data review is a standing step, because an eval written alongside the rules overfits.
 - Measured: 2,751 real events extracted in 26 ms.
 
+## LLM extractor (`extract::llm`, `llm_cmd`, `recalla extract --llm`)
+
+Opt-in second pass; see D-033 for the decisions. `chunker` groups redacted events into bounded chunks; `prompt` (versioned) asks for JSON memories citing event numbers; `backend` is a trait with `ClaudeCli` (spawns `claude -p`, env scrubbed) and test fakes; `validate` rejects untrusted output; `run` stores survivors through the normal pipeline as `Trust::Untrusted` and tags them `extractor='llm'`. Progress is one row in `llm_extract_state` (schema v9), so a usage-limit stop resumes at the next chunk. `llm_cmd` owns consent, estimate and exit codes (2 refused, 1 fatal stop).
+
+Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so recall cannot rise on this set; the gate checks that the LLM pass loses nothing, adds nothing from the two negative sessions, and caps confidence. The live run added 12 well-formed memories (about one cent), mostly fuller rewordings of what rules found; pack-time paraphrase collapse keeps those from repeating.
+
 ## Context packs (`pack`, `recalla pack|stats|why`)
 - Candidates: active + needs_reverify memories in Global ∪ Project(key) ∪ Module(key), where key = `project_key(cwd)` (git toplevel).
 - Score = kind weight × confidence × (1 + ln seen_count) × recency (90-day half-life floor 0.5). `--query` multiplies BM25 hits by 1.5 + normalized rank. Ties break on uid.

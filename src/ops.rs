@@ -212,6 +212,35 @@ pub enum Why {
 /// Longest source-event excerpt `why` prints.
 const EVENT_CHARS: usize = 300;
 
+/// A provenance row, its source file name and the event text it points at.
+type ProvRow<'a> = (&'a Provenance, Option<String>, Vec<String>);
+
+/// Each provenance row with its source file name and the event text it points at.
+fn provenance_rows<'a>(
+    store: &Store,
+    m: &'a Memory,
+    sources: bool,
+) -> Result<Vec<ProvRow<'a>>, String> {
+    let mut prov = Vec::new();
+    for p in &m.provenance {
+        let events = match (&p.source_path, p.line) {
+            (Some(path), Some(line)) if sources => {
+                store.event_text_at(path, line).map_err(|e| e.to_string())?
+            }
+            _ => Vec::new(),
+        };
+        let file = p.source_path.as_deref().filter(|_| sources).map(|s| {
+            clean(
+                &Path::new(s)
+                    .file_name()
+                    .map_or_else(|| s.to_owned(), |n| n.to_string_lossy().into_owned()),
+            )
+        });
+        prov.push((p, file, events));
+    }
+    Ok(prov)
+}
+
 /// Provenance text for a memory id prefix (`json` selects the format).
 ///
 /// # Errors
@@ -240,24 +269,9 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
             )));
         }
     };
-    let mut prov = Vec::new();
-    for p in &m.provenance {
-        let events = match (&p.source_path, p.line) {
-            (Some(path), Some(line)) if sources => {
-                store.event_text_at(path, line).map_err(|e| e.to_string())?
-            }
-            _ => Vec::new(),
-        };
-        let file = p.source_path.as_deref().filter(|_| sources).map(|s| {
-            clean(
-                &Path::new(s)
-                    .file_name()
-                    .map_or_else(|| s.to_owned(), |n| n.to_string_lossy().into_owned()),
-            )
-        });
-        prov.push((p, file, events));
-    }
+    let prov = provenance_rows(store, &m, sources)?;
     let rels = relation_lines(store, &m)?;
+    let extractor = store.memory_extractor(&m.uid).map_err(|e| e.to_string())?;
     if json {
         return Ok(Why::Found(format!(
             "{}\n",
@@ -267,6 +281,7 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
                 "text": truncate_chars(&m.text, 2000),
                 "scope": clean(&m.scope.to_string()), "confidence": m.confidence,
                 "seen_count": m.seen_count, "status": m.status.to_string(),
+                "extractor": extractor,
                 "provenance": prov.iter().map(|(p, file, events)| json!({
                     "origin": p.origin.to_string(), "harness": p.harness.as_deref().map(clean),
                     "session": p.session_id.as_deref().map(|s| prefix(s, 8)),
@@ -288,8 +303,14 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
             m.confidence,
             m.seen_count
         ),
-        "provenance".to_owned(),
     ];
+    if extractor == "llm" {
+        lines.push(
+            "  extracted by the LLM extractor; unconfirmed until you `recalla confirm` it"
+                .to_owned(),
+        );
+    }
+    lines.push("provenance".to_owned());
     for (p, file, events) in &prov {
         let line = p.line.map_or_else(|| "?".to_owned(), |l| l.to_string());
         lines.push(format!(

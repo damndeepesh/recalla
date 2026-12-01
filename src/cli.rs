@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::anchor;
 use crate::doctor;
 use crate::extract;
+use crate::extract::llm::backend::ClaudeCli;
 use crate::extract::scope::project_key;
 use crate::harness::{claude, codex, opencode};
 use crate::hook::{self, Ctx};
@@ -134,6 +135,18 @@ enum Command {
         /// Archive backfill-only memories and re-derive everything.
         #[arg(long)]
         rebuild: bool,
+        /// Also ask your `claude` CLI to propose memories (opt-in, uses your subscription).
+        #[arg(long, conflicts_with = "rebuild")]
+        llm: bool,
+        /// With --llm: don't ask for confirmation (required when not on a terminal).
+        #[arg(long, requires = "llm")]
+        yes: bool,
+        /// With --llm: show the estimate and stop.
+        #[arg(long, requires = "llm")]
+        dry_run: bool,
+        /// With --llm: stop after this many calls.
+        #[arg(long, requires = "llm", value_name = "N")]
+        max_chunks: Option<u64>,
         /// Don't update the markdown mirror afterwards.
         #[arg(long)]
         no_mirror: bool,
@@ -463,6 +476,10 @@ where
         Command::Extract {
             data_dir,
             rebuild,
+            llm,
+            yes,
+            dry_run,
+            max_chunks,
             no_mirror,
             json,
         } => {
@@ -470,6 +487,30 @@ where
                 Ok(d) => d,
                 Err(msg) => return emit(err, &msg, USAGE),
             };
+            if llm {
+                let args = crate::llm_cmd::Args {
+                    yes,
+                    dry_run,
+                    max_chunks,
+                    json,
+                };
+                let code = match open_existing(&data_dir) {
+                    Ok(mut store) => crate::llm_cmd::execute(
+                        &mut store,
+                        &args,
+                        std::io::stdin().is_terminal(),
+                        &mut std::io::stdin().lock(),
+                        &ClaudeCli::new(),
+                        out,
+                        err,
+                    ),
+                    Err(msg) => emit(err, &msg, USAGE),
+                };
+                if !(no_mirror || dry_run) {
+                    sync_mirror(&data_dir, err);
+                }
+                return code;
+            }
             match extract_into(&data_dir, rebuild) {
                 Ok(r) => {
                     if !no_mirror {

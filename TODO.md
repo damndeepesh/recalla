@@ -28,6 +28,7 @@
 - [x] 4 feature/pack-explain
 - [x] 5 feature/supersede-contradiction
 - [x] 6 feature/promote-global
+- [x] extract-llm (plan .agent/plans/extract-llm.md): steps 1-8; merge needs review + owner go. Deferred: `backfill --extract-llm`, doctor line for claude CLI, `--rebuild-llm`, LLM chunker groups by event-id order (interleaved live sessions make tiny skipped chunks), timeout leaves reader threads if claude has grandchildren
 - [x] 7 feature/triage-ui
 - [x] 8 feature/pretooluse-recall (opt-in; per-file bench pending)
 - [x] 9 feature/ttl-decay
