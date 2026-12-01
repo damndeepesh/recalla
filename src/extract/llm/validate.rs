@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::MAX_CONFIDENCE;
 use crate::extract::Candidate;
-use crate::extract::scope::{preference_scope, project_scope};
+use crate::extract::scope::project_scope;
 use crate::extract::text::is_question;
 use crate::model::{Kind, normalize};
 use crate::pack::is_invisible;
@@ -112,11 +112,9 @@ fn one(item: &Value, chunk: &[EventRow], project: Option<&str>) -> Result<Accept
         .and_then(Value::as_f64)
         .map_or(DEFAULT_CONFIDENCE, |c| c as f32)
         .clamp(0.0, MAX_CONFIDENCE);
-    let scope = if kind == Kind::Preference {
-        preference_scope(&text, project)
-    } else {
-        project_scope(project)
-    };
+    // Model output is never global: injected transcript text could otherwise
+    // plant a rule in every project. `recalla promote` is the way up.
+    let scope = project_scope(project);
     Ok(Accepted {
         candidate: Candidate {
             kind,
@@ -254,12 +252,12 @@ mod tests {
     }
 
     #[test]
-    fn global_preference_needs_an_explicit_cue() {
+    fn llm_memories_are_never_global() {
         let (ok, _) = run(&json!([
             {"kind":"preference","text":"Always run rustfmt with defaults in all projects.","event":0},
             {"kind":"preference","text":"Prefer small focused commits.","event":0}
         ]));
-        assert_eq!(ok[0].candidate.scope, Scope::Global);
+        assert_eq!(ok[0].candidate.scope, Scope::Project("/work/app".into()));
         assert_eq!(ok[1].candidate.scope, Scope::Project("/work/app".into()));
     }
 }
