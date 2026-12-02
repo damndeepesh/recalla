@@ -70,18 +70,18 @@ $B search x --data-dir "$W/none" >/dev/null 2>&1
 ok "search with no DB exits 2" $?
 
 echo "== 2. backfill (claude + codex), idempotence, dry-run"
-$B backfill --data-dir "$W/dry" --root "$W/claude" --codex-root "$CODEX" --dry-run >/dev/null 2>&1
+$B backfill --data-dir "$W/dry" --root "$W/claude" --codex-root "$CODEX" --opencode-root "$W/no-opencode" --dry-run >/dev/null 2>&1
 ok "dry-run" $?
 [ ! -e "$W/dry" ]
 ok "dry-run writes nothing" $?
-OUT=$($B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" 2>&1)
+OUT=$($B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" --opencode-root "$W/no-opencode" 2>&1)
 ok "backfill both harnesses" $?
 echo "$OUT" | grep -q 'claude-code 1, codex 1'
 ok "report shows claude-code 1, codex 1" $?
-$B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" 2>&1 | grep -q '2 unchanged'
+$B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" --opencode-root "$W/no-opencode" 2>&1 | grep -q '2 unchanged'
 ok "rerun is a no-op (2 unchanged)" $?
 echo '{"type":"user","uuid":"u99","sessionId":"sess1","timestamp":"2026-11-01T11:00:00.000Z","cwd":"'"$PROJ"'","message":{"role":"user","content":"Always run cargo fmt first."}}' >>"$W/claude/projects/-tmp-e2e/sess1.jsonl"
-$B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" 2>&1 | grep -q '1 resumed'
+$B backfill --data-dir "$D" --root "$W/claude" --codex-root "$CODEX" --opencode-root "$W/no-opencode" 2>&1 | grep -q '1 resumed'
 ok "appended line is resumed" $?
 
 echo "== 3. secrets never reach the DB"
