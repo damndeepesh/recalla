@@ -15,7 +15,7 @@ It turns your existing session history into compact, source-linked memories, fla
 </div>
 
 > [!WARNING]
-> **Alpha (v0.3.2).** Imports Claude Code, Codex and opencode history and works end to end with Claude Code: backfill your history, install the hooks, and every new session starts with relevant memory. Extraction is rule-based, precise but not exhaustive, and still being tuned on real histories. See [ROADMAP.md](ROADMAP.md) for what's next, and please [open an issue](https://github.com/damndeepesh/recalla/issues) if it misses or invents something on your logs.
+> **Alpha (v0.3.3).** Imports Claude Code, Codex and opencode history and works end to end with Claude Code: backfill your history, install the hooks, and every new session starts with relevant memory. Extraction is rule-based, precise but not exhaustive, and still being tuned on real histories. See [ROADMAP.md](ROADMAP.md) for what's next, and please [open an issue](https://github.com/damndeepesh/recalla/issues) if it misses or invents something on your logs.
 
 ---
 
@@ -52,7 +52,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for components and data flow.
 
 ## Status
 
-Alpha (v0.3.2). Everything in the MVP is built and covered by tests and an end-to-end script.
+Alpha (v0.3.3). Everything in the MVP is built and covered by tests and an end-to-end script.
 
 | Component | State |
 | --- | --- |
@@ -104,7 +104,7 @@ Measured on an Apple M2, reproducible from a checkout:
 
 ## Known limits
 
-- **Extraction is rule-based.** It is precise but misses implicit rules, and it can still pick up a stray sentence. Check what it found with `recalla search`. To drop a wrong memory, run `recalla forget <id>` (reversible with `recalla confirm <id>`). Please [open an issue](https://github.com/damndeepesh/recalla/issues) for anything it gets wrong.
+- **Extraction is rule-based by default.** It is precise but misses implicit rules (`recalla extract --llm` adds an opt-in model pass that writes fuller, self-contained memories), and it can still pick up a stray sentence. Check what it found with `recalla search`. To drop a wrong memory, run `recalla forget <id>` (reversible with `recalla confirm <id>`). Please [open an issue](https://github.com/damndeepesh/recalla/issues) for anything it gets wrong.
 - **Anchors need code to anchor to.** A memory is anchored when it names a symbol that exists in a file from the same session (or a file path in its text). Prose-only histories produce few anchors.
 - **Claude Code gets the hooks.** Codex and opencode are covered by `backfill` and by MCP; native hooks for them are on the roadmap. For opencode, add `"mcp": {"recalla": {"type": "local", "command": ["recalla", "mcp"], "enabled": true}}` to `opencode.json` (format from opencode's docs; not auto-written).
 - **English only** for extraction phrases.
@@ -173,7 +173,7 @@ Limits: it runs only while the command is running, it is local only (no remote o
 
 ## Privacy and security
 
-- **Local only.** No network calls and no LLM calls in the default build. Your history never leaves your machine.
+- **Local only.** No network calls and no LLM calls in the default build. Your history never leaves your machine. The optional `extract --llm` pass is the one exception: it sends redacted history to your own `claude` CLI, only after an estimate and your confirmation (D-033).
 - **Redact before persist.** Secrets are scrubbed in three layers before any text is stored:
   1. Known credential formats
   2. Values of secret-bearing keys, headers and CLI flags

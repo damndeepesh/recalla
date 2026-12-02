@@ -232,6 +232,15 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX memories_seen ON memories (seen_count DESC, id);
     CREATE INDEX memories_confidence ON memories (confidence DESC, id);
     CREATE INDEX provenance_session ON provenance (session_id, harness);",
+    // v9: opt-in LLM extractor checkpoint (single row) and provenance tag, so
+    // `why` and rebuild can tell LLM memories from rule memories.
+    "
+    CREATE TABLE llm_extract_state (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        last_event_id  INTEGER NOT NULL DEFAULT 0,
+        prompt_version INTEGER NOT NULL DEFAULT 0
+    );
+    ALTER TABLE provenance ADD COLUMN extractor TEXT NOT NULL DEFAULT 'rules';",
 ];
 
 /// Schema version this build produces.

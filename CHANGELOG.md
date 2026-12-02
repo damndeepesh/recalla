@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-03
+
+### Added
+- `recalla extract --llm [--yes] [--dry-run] [--max-chunks N] [--json]`: opt-in second extraction pass through your own `claude` CLI (subscription, no API key). Shows an estimate and asks first; resumable after a usage limit; adds self-contained memories at confidence <= 0.6 tagged `extractor=llm` (shown by `why`). Never demotes existing memories (D-033).
+
+### Fixed
+- Text inside `<pasted_content>` is no longer mined for memories.
+
 ## [0.3.2] - 2026-11-25
 
 - opencode support: `recalla backfill --harness opencode` (or `--harness all`, the default) imports opencode history. The SQLite database is read-only and exported to private JSONL under `<data>/import/opencode/` (D-032). Backfill and MCP only; no capture hook yet.

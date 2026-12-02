@@ -5,6 +5,7 @@
 //! job; this module only proposes [`Candidate`]s.
 
 pub mod conflict;
+pub mod llm;
 mod pipeline;
 pub mod rules;
 pub mod scope;
@@ -16,7 +17,7 @@ use crate::model::{Anchor, Kind, Scope};
 use crate::store::EventRow;
 
 /// Bump when rules change so `extract --rebuild` can re-derive memories.
-pub const EXTRACTOR_VERSION: u32 = 2;
+pub const EXTRACTOR_VERSION: u32 = 3;
 
 /// A memory proposed by a rule. Provenance comes from the source event.
 #[derive(Debug, Clone, PartialEq)]

@@ -28,6 +28,7 @@
 - [x] 4 feature/pack-explain
 - [x] 5 feature/supersede-contradiction
 - [x] 6 feature/promote-global
+- [x] extract-llm (plan .agent/plans/extract-llm.md): steps 1-8; merged into dev (local). Deferred: `backfill --extract-llm`, doctor line for claude CLI, `--rebuild-llm`, LLM chunker groups by event-id order (interleaved live sessions make tiny skipped chunks), timeout leaves reader threads if claude has grandchildren
 - [x] 7 feature/triage-ui
 - [x] 8 feature/pretooluse-recall (opt-in; per-file bench pending)
 - [x] 9 feature/ttl-decay
@@ -39,3 +40,4 @@
 - [x] feature/harness-opencode: opencode backfill via read-only SQLite export (D-032); verified on a real database
 - [ ] harnesses next: Copilot CLI, Gemini CLI / agy, Cursor transcripts (plan: .agent/plans/harnesses.md)
 - [x] chore/release-0.3.2: version, changelog, web version (not published; owner go needed)
+- [x] chore/release-0.3.3: version, changelog, web version

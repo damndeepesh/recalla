@@ -229,3 +229,17 @@ Append-only. To change one, add a new entry that says "Supersedes D-NNN".
 - Cost: the export holds raw (unredacted) text on disk, like the raw archive does; it never reaches the mirror or the memory tables without `redact`. It is regenerable, so deleting `<data>/import/` is always safe.
 - Backfill only for now: no capture hook (opencode's plugin API is unverified). `--dry-run` writes nothing, so it only sees an earlier export.
 - Rejected: reworking ingest to take events directly (touches every harness and the checkpoint model for one adapter); reading the live WAL database without a copy while opencode writes (a read-only connection with a busy timeout is enough, and it never writes).
+
+## D-033 Opt-in LLM extractor through the user's `claude` CLI (2026-11-26)
+
+Rules miss implicit rules and give context-free fragments. `recalla extract --llm` adds an optional second pass; the default path stays offline and LLM-free.
+
+- Runs `claude -p` (the user's own CLI, so subscription auth, no API key, no new dependency) with `--output-format json --json-schema ... --no-session-persistence --tools "" --strict-mcp-config --setting-sources "" --model haiku`. Never `--bare`: it ignores OAuth, so subscription login stops working. Tests assert it is absent. No-persistence also keeps the extractor's own sessions out of future ingests (no feedback loop).
+- The child's env drops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and the Bedrock/Vertex/Foundry switches, so stray keys can never bill.
+- Consent first: it prints a chunk and token estimate and needs `--yes` or an interactive y/N. `--dry-run` only estimates; `--max-chunks N` bounds a run.
+- Redacted text only: events pass through `redact` before storage, and a chunk is re-checked before it is sent.
+- Output is untrusted. The validator rejects unknown kinds, control/invisible characters, questions, secrets, citations of events that do not exist, and facts that record project history (`#123`). Max 8 memories per chunk, confidence capped at 0.6, provenance tag `extractor='llm'` (schema v9), shown by `why`.
+- LLM candidates enter as `Trust::Untrusted`: contradiction handling may flag the newcomer for re-verification but never supersedes or demotes an existing memory.
+- Resumable: a per-chunk checkpoint (`llm_extract_state`, keyed by prompt version) means a usage-limit stop resumes where it stopped. `extract --rebuild` leaves LLM memories alone.
+- Ship gate (`tests/extract_eval_llm.rs`): the pass must never lose a label the rules found and must add nothing from sessions that expect nothing. CI replays recorded answers; an `#[ignore]` test calls the live CLI.
+- Rejected: direct API calls (billing and key handling), a bundled local model (size), making it default (violates no-LLM default path).

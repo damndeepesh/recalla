@@ -13,6 +13,7 @@ pub mod harness;
 pub mod hook;
 pub mod hooks_cfg;
 pub mod ingest;
+pub mod llm_cmd;
 pub mod mcp;
 pub mod mirror;
 pub mod model;

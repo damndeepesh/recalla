@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::conflict::{Analyzed, detect};
 use super::rules::task;
 use super::scope::{project_key, project_scope};
-use super::{EXTRACTOR_VERSION, EventCtx, extract_event_with};
+use super::{Candidate, EXTRACTOR_VERSION, EventCtx, extract_event_with};
 use crate::anchor;
 use crate::model::{self, Kind, NewMemory, Origin, Provenance, Scope, Status};
 use crate::ops::CONFIRMED_CONFIDENCE;
@@ -142,58 +142,108 @@ fn process(
     rules: &mut RuleIndex,
     report: &mut Report,
 ) -> Result<(), StoreError> {
-    let e = ctx.event;
-    for c in extract_event_with(ctx, project_of) {
-        let new = NewMemory {
-            kind: c.kind,
-            text: c.text,
-            scope: c.scope,
-            confidence: c.confidence,
-            importance: c.importance,
-        };
-        let prov = Provenance {
-            origin: Origin::Backfill,
-            harness: Some(e.harness.clone()),
-            session_id: Some(e.session_id.clone()),
-            message_uuid: e.message_uuid.clone(),
-            source_path: Some(e.source_path.clone()),
-            line: i64::try_from(e.line).ok(),
-            git_commit: None,
-        };
-        let outcome = store.insert(&new, &prov)?;
-        let counts = match &outcome {
-            Insert::Inserted(_) => &mut report.memories_new,
-            Insert::Duplicate(_) => &mut report.memories_duplicate,
-        };
-        *counts.entry(new.kind.to_string()).or_default() += 1;
-        let root = matches!(outcome, Insert::Inserted(_))
-            .then(|| anchor_root(&new.scope))
-            .flatten();
-        if let Some(root) = root {
-            let paths: Vec<String> = c.anchors.iter().map(|a| a.path.clone()).collect();
-            let window = window_files(ctx);
-            let resolved = anchor::resolve_with(&new.text, &paths, &window, Path::new(root));
-            store.replace_anchors(outcome.uid(), &resolved)?;
-        } else {
-            for anchor in &c.anchors {
-                store.add_anchor(outcome.uid(), anchor)?;
-            }
-        }
-        // A rebuild archived this memory moments ago; extracting it again
-        // means it is still wanted.
-        let restored = restoring
-            && matches!(outcome, Insert::Duplicate(_))
-            && store
-                .get(outcome.uid())?
-                .is_some_and(|m| m.status == Status::Archived);
-        if restored {
-            store.restore(outcome.uid())?;
-        }
-        if matches!(outcome, Insert::Inserted(_)) || restored {
-            rules.resolve(store, outcome.uid(), &new, report)?;
-        }
+    let cands = extract_event_with(ctx, project_of);
+    let window = if cands.is_empty() {
+        Vec::new()
+    } else {
+        window_files(ctx)
+    };
+    for c in cands {
+        store_candidate(
+            store,
+            ctx.event,
+            &window,
+            c,
+            Mode {
+                restoring,
+                trust: Trust::Rules,
+            },
+            rules,
+            report,
+        )?;
     }
     archive_finished_tasks(store, ctx, project_of, report)
+}
+
+/// How far a new candidate may act on memories that already exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trust {
+    /// Rule extraction: a newer contradicting rule may supersede or flag an older one.
+    Rules,
+    /// Model output built from transcript text, which can carry injected
+    /// instructions: a contradiction only flags the newcomer, never an
+    /// existing memory.
+    Untrusted,
+}
+
+/// How one candidate is stored.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Mode {
+    /// A rebuild archived the memory moments ago; restore it if found again.
+    pub restoring: bool,
+    pub trust: Trust,
+}
+
+/// Stores one candidate with the provenance of `e`: dedup through the uid,
+/// anchors, restore after a rebuild, and contradiction resolution. Shared by
+/// the rule extractor and the opt-in LLM extractor.
+pub(super) fn store_candidate(
+    store: &mut Store,
+    e: &EventRow,
+    window: &[String],
+    c: Candidate,
+    mode: Mode,
+    rules: &mut RuleIndex,
+    report: &mut Report,
+) -> Result<Insert, StoreError> {
+    let new = NewMemory {
+        kind: c.kind,
+        text: c.text,
+        scope: c.scope,
+        confidence: c.confidence,
+        importance: c.importance,
+    };
+    let prov = Provenance {
+        origin: Origin::Backfill,
+        harness: Some(e.harness.clone()),
+        session_id: Some(e.session_id.clone()),
+        message_uuid: e.message_uuid.clone(),
+        source_path: Some(e.source_path.clone()),
+        line: i64::try_from(e.line).ok(),
+        git_commit: None,
+    };
+    let outcome = store.insert(&new, &prov)?;
+    let counts = match &outcome {
+        Insert::Inserted(_) => &mut report.memories_new,
+        Insert::Duplicate(_) => &mut report.memories_duplicate,
+    };
+    *counts.entry(new.kind.to_string()).or_default() += 1;
+    let root = matches!(outcome, Insert::Inserted(_))
+        .then(|| anchor_root(&new.scope))
+        .flatten();
+    if let Some(root) = root {
+        let paths: Vec<String> = c.anchors.iter().map(|a| a.path.clone()).collect();
+        let resolved = anchor::resolve_with(&new.text, &paths, window, Path::new(root));
+        store.replace_anchors(outcome.uid(), &resolved)?;
+    } else {
+        for anchor in &c.anchors {
+            store.add_anchor(outcome.uid(), anchor)?;
+        }
+    }
+    // A rebuild archived this memory moments ago; extracting it again
+    // means it is still wanted.
+    let restored = mode.restoring
+        && matches!(outcome, Insert::Duplicate(_))
+        && store
+            .get(outcome.uid())?
+            .is_some_and(|m| m.status == Status::Archived);
+    if restored {
+        store.restore(outcome.uid())?;
+    }
+    if matches!(outcome, Insert::Inserted(_)) || restored {
+        rules.resolve(store, outcome.uid(), &new, mode.trust, report)?;
+    }
+    Ok(outcome)
 }
 
 /// A live preference or decision, as the contradiction check sees it.
@@ -206,10 +256,10 @@ struct Rule {
 
 /// Live rule memories kept in memory for one run, so each new rule is
 /// compared with its scope's rules without a query per insert.
-struct RuleIndex(Vec<Rule>);
+pub(super) struct RuleIndex(Vec<Rule>);
 
 impl RuleIndex {
-    fn load(store: &Store) -> Result<Self, StoreError> {
+    pub(super) fn load(store: &Store) -> Result<Self, StoreError> {
         Ok(Self(
             store
                 .live_rules()?
@@ -233,6 +283,7 @@ impl RuleIndex {
         store: &mut Store,
         uid: &str,
         new: &NewMemory,
+        trust: Trust,
         report: &mut Report,
     ) -> Result<(), StoreError> {
         if !matches!(new.kind, Kind::Preference | Kind::Decision) {
@@ -247,7 +298,10 @@ impl RuleIndex {
             {
                 continue;
             }
-            if new.confidence >= old.confidence && old.confidence < CONFIRMED_CONFIDENCE {
+            if trust == Trust::Rules
+                && new.confidence >= old.confidence
+                && old.confidence < CONFIRMED_CONFIDENCE
+            {
                 store.supersede(&old.uid, uid)?;
                 store.add_relation(uid, &old.uid, crate::store::CONFLICTS)?;
                 gone.push(old.uid.clone());
@@ -256,7 +310,7 @@ impl RuleIndex {
                 // A confirmed rule is the user's word: automatic detection may
                 // flag the newcomer but never demotes it.
                 store.add_relation(uid, &old.uid, crate::store::CONFLICTS)?;
-                if old.confidence < CONFIRMED_CONFIDENCE {
+                if trust == Trust::Rules && old.confidence < CONFIRMED_CONFIDENCE {
                     store.set_status(&old.uid, Status::NeedsReverify)?;
                 }
                 store.set_status(uid, Status::NeedsReverify)?;
@@ -377,7 +431,9 @@ mod tests {
 
     fn resolve(store: &mut Store, rules: &mut RuleIndex, m: &(NewMemory, String)) -> Report {
         let mut r = Report::default();
-        rules.resolve(store, &m.1, &m.0, &mut r).unwrap();
+        rules
+            .resolve(store, &m.1, &m.0, Trust::Rules, &mut r)
+            .unwrap();
         r
     }
 
