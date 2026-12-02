@@ -1,10 +1,11 @@
 updated: 2026-11-24
 milestone: v0.4 (dev)
-branch: dev
+branch: chore/release-0.3.3
 task: "extract-llm squash-merged into dev (local, not pushed); next: pack-quality, harnesses"
 plan: .agent/plans/extract-llm.md
 status: ready
 done:
+  - "0.3.3 prepped on chore/release-0.3.3 (extract --llm, pasted-content fix); owner go given 2026-12-03; PR to main, tag after merge"
   - "dogfood 2026-11-26: fix/extract-skip-pasted (d7e63b4, check green, unmerged): pasted_content no longer mined (a CI log line became a preference). Findings: installed binary is 0.3.0 (stale); pack is mostly bare procedures + context-free decisions; real design knowledge (extract-llm spike/verdict) never reaches memory"
   - "0.3.2 prepped on chore/release-0.3.2 (exe-path fix, Windows zip, opencode); NOT published, needs owner go"
   - "opencode harness: store::foreign read-only reader, harness::opencode export+parser, --opencode-root, UI sync; tests/opencode.rs; real DB smoke ok (2 sessions)"
