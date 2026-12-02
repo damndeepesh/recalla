@@ -339,14 +339,42 @@ mod tests {
 
         use super::*;
 
-        fn script(dir: &std::path::Path, body: &str) -> ClaudeCli {
+        /// A fake `claude` plus a lock: while one test has a script open for
+        /// writing, another test's fork would inherit the fd and the exec fails
+        /// with ETXTBSY, so the script tests run one at a time.
+        struct Scripted {
+            cli: ClaudeCli,
+            _lock: std::sync::MutexGuard<'static, ()>,
+        }
+
+        impl std::ops::Deref for Scripted {
+            type Target = ClaudeCli;
+            fn deref(&self) -> &ClaudeCli {
+                &self.cli
+            }
+        }
+
+        impl std::ops::DerefMut for Scripted {
+            fn deref_mut(&mut self) -> &mut ClaudeCli {
+                &mut self.cli
+            }
+        }
+
+        fn script(dir: &std::path::Path, body: &str) -> Scripted {
+            static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let lock = SPAWN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let p = dir.join("claude");
             std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            ClaudeCli {
-                program: p,
-                timeout: Duration::from_secs(5),
-                ..ClaudeCli::new()
+            Scripted {
+                cli: ClaudeCli {
+                    program: p,
+                    timeout: Duration::from_secs(5),
+                    ..ClaudeCli::new()
+                },
+                _lock: lock,
             }
         }
 
