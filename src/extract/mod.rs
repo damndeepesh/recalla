@@ -18,7 +18,7 @@ use crate::model::{Anchor, Kind, Scope};
 use crate::store::EventRow;
 
 /// Bump when rules change so `extract --rebuild` can re-derive memories.
-pub const EXTRACTOR_VERSION: u32 = 4;
+pub const EXTRACTOR_VERSION: u32 = 5;
 
 /// A memory proposed by a rule. Provenance comes from the source event.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +62,7 @@ pub fn extract_event_with(
     let mut out = Vec::new();
     out.extend(rules::preference::extract(ctx, project));
     out.extend(rules::decision::extract(ctx, project));
+    out.extend(rules::answered::extract(ctx, project));
     out.extend(rules::gotcha::extract(ctx, project));
     out.extend(rules::procedure::extract(ctx, project));
     out.extend(rules::task::extract(ctx, project));

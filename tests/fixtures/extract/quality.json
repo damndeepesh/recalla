@@ -5,20 +5,123 @@
       "id": "quality",
       "cwd": "/tmp/eval/quality",
       "turns": [
-        { "user": "switched to sonnet now continue" },
-        { "user": "Redaction needs the model switched to Opus first." },
-        { "user": "This is the one with existing momentum, so don't start from zero." },
-        { "user": "Going with option 1: a public repo plus a PR." },
-        { "assistant": "I'm going with the simpler layout for now." },
-        { "assistant": "In that case I switch to the fallback." },
-        { "user": "We decided to store timestamps as UTC epoch milliseconds because report joins break on mixed zones." },
-        { "assistant": "We chose SQLite over Postgres because the tool must run offline with no daemon." },
-        { "user": "Going with rustls over openssl. Because static musl builds must work in CI." }
+        {
+          "user": "switched to sonnet now continue"
+        },
+        {
+          "user": "Redaction needs the model switched to Opus first."
+        },
+        {
+          "user": "This is the one with existing momentum, so don't start from zero."
+        },
+        {
+          "user": "Going with option 1: a public repo plus a PR."
+        },
+        {
+          "assistant": "I'm going with the simpler layout for now."
+        },
+        {
+          "assistant": "In that case I switch to the fallback."
+        },
+        {
+          "user": "We decided to store timestamps as UTC epoch milliseconds because report joins break on mixed zones."
+        },
+        {
+          "assistant": "We chose SQLite over Postgres because the tool must run offline with no daemon."
+        },
+        {
+          "user": "Going with rustls over openssl. Because static musl builds must work in CI."
+        }
       ],
       "expected": [
-        { "kind": "decision", "contains": "epoch milliseconds because report joins break on mixed zones" },
-        { "kind": "decision", "contains": "SQLite over Postgres because the tool must run offline" },
-        { "kind": "decision", "contains": "rustls over openssl. Because static musl builds must work in CI" }
+        {
+          "kind": "decision",
+          "contains": "epoch milliseconds because report joins break on mixed zones"
+        },
+        {
+          "kind": "decision",
+          "contains": "SQLite over Postgres because the tool must run offline"
+        },
+        {
+          "kind": "decision",
+          "contains": "rustls over openssl. Because static musl builds must work in CI"
+        }
+      ]
+    },
+    {
+      "id": "asked",
+      "cwd": "/tmp/eval/asked",
+      "turns": [
+        {
+          "tool": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "What should the memory engine be called? (I'll check names first.)",
+                "header": "Name",
+                "multiSelect": false,
+                "options": [
+                  {
+                    "label": "anchor",
+                    "description": "Memories are anchored to code and sessions."
+                  },
+                  {
+                    "label": "keel",
+                    "description": "Neutral and short."
+                  }
+                ]
+              }
+            ]
+          },
+          "result": "Your questions have been answered: \"What should the memory engine be called? (I'll check names first.)\"=\"anchor\". You can now continue with these answers in mind.",
+          "error": false
+        },
+        {
+          "tool": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "Should I continue with the migration plan now?",
+                "options": []
+              }
+            ]
+          },
+          "result": "The user answered: \"Should I continue with the migration plan now?\"=\"Yes\". Read the answers carefully.",
+          "error": false
+        },
+        {
+          "tool": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "Which goals matter most to you right now?",
+                "multiSelect": true,
+                "options": []
+              }
+            ]
+          },
+          "result": "The user answered: \"Which goals matter most to you right now?\"=\"1,2,34\". Read the answers carefully.",
+          "error": false
+        },
+        {
+          "tool": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "How do you want to handle the router login page?",
+                "options": []
+              }
+            ]
+          },
+          "result": "The user answered: \"How do you want to handle the router login page?\"=\"I'll give you the login\". Read the answers carefully.",
+          "error": false
+        }
+      ],
+      "expected": [
+        {
+          "kind": "decision",
+          "contains": "what should the memory engine be called → anchor (memories are anchored to code and sessions."
+        }
       ]
     }
   ]

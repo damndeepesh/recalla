@@ -283,3 +283,11 @@ Decision: in `insert_in`, a duplicate from a backfill whose provenance row alrea
 Why: sightings measure how often something happened, not how often we parsed it; ranking and decay must not drift with tool upgrades.
 Rejected: resetting counts at rebuild (loses real history), a separate counter column (schema change for no gain).
 
+## D-038 Answers to `AskUserQuestion` prompts are decisions (2026-12-03)
+
+Context: dogfooding showed real choices never reached memory ("What should 0.3.1 contain? → Everything on dev"): the question is a tool input and the answer a tool result, and the text rules only read conversation turns.
+Decision: `extract::rules::answered` pairs an `AskUserQuestion` call with its result (same `tool_id`, within the 8-event window), parses the `"question"="answer"` pairs, and stores `question → answer (option description)` as a Decision (0.85, project-scoped). The option description is added only when the answer is exactly an option label. Skipped: answers to questions that were not asked, errors, subagent results, credential/login questions, one-off go-aheads ("run it now"), yes/no/skip, and answers with no word of 3+ letters ("1,2,34"). A long prompt keeps its final sentence. `EXTRACTOR_VERSION` 4 to 5 so history is re-read.
+Why: the human's own choice is the strongest decision signal in a session, and this one carries its own reason.
+Trust: the answer is the user's; the question and option text are the assistant's, so they are length-capped, the answer must match a question really asked, and everything is redacted at ingest like all event text.
+Rejected: storing the whole Q/A transcript, an LLM to judge which are durable (default path stays offline), Codex/opencode equivalents (no such tool found).
+

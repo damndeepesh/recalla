@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added (diagnose)
 - `recalla diagnose`: finds repeated failures, same-error retries, edit churn and failed stretches in past Claude, Codex and opencode sessions (current project, last 30 days by default; `--all`, `--all-time`, `--session`, `--json`). The session page in `recalla ui` lists a session's findings. `--remember` (opt-in) stores a gotcha with the failing command, never its output, for commands that failed repeatedly in 2+ sessions (D-036).
 
+### Added (questions)
+- Your answers to Claude Code question prompts become decisions ("What should 0.3.1 contain → Everything on dev", with the chosen option's description as the reason). The next `extract` re-reads history (extractor v5) (D-038).
+
 ### Changed
 - Quality gate on rule-extracted decisions and preferences: fragments, workflow chatter, unresolvable references ("option 1"), pasted skill arguments and unexplained assistant narration no longer become memories; a decision keeps a directly following "Because..." sentence (D-035). The next `extract` re-runs history (extractor v4) and archives what no longer passes.
 - Packs skip procedures already documented in the project's AGENTS.md/CLAUDE.md and show at most 3 commands.

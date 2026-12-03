@@ -127,6 +127,9 @@ flowchart LR
 - Eval gate: `tests/extract_eval.rs` over 11 synthetic sessions / 52 labels requires zero false positives. Real-data review is a standing step, because an eval written alongside the rules overfits.
 - Measured: 2,751 real events extracted in 26 ms.
 
+### Answered questions (`extract::rules::answered`, D-038)
+A tool result for an `AskUserQuestion` call yields `question → answer (option description)` Decisions; credentials, one-off go-aheads, yes/no and numeric-only answers are skipped.
+
 ### Quality gate (`extract::quality`, D-035)
 Every rule candidate passes `quality::keep` in `extract_event_with`. Decisions and preferences from conversation are dropped for chatter, anchorless option references, short deictic openers and pointers back ("In that case"); assistant-stated decisions need a reason or an anchor. Decision records from `DESIGN_DECISIONS.md` bypass it. `decision::spoken` appends a following "Because..." sentence. Pure and deterministic; no LLM.
 
