@@ -371,6 +371,28 @@ function duration(a, b) {
   return m < 1 ? "under a minute" : m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`;
 }
 
+const FINDING_LABEL = {
+  repeated_failure: "Repeated failure",
+  same_error_retry: "Same error",
+  edit_churn: "Edit churn",
+  wasted_stretch: "Failed stretch",
+};
+
+function findingItem(f) {
+  return h(
+    "li",
+    { class: "stack gap-1" },
+    h(
+      "div",
+      { class: "cluster" },
+      flag(FINDING_LABEL[f.kind] ?? f.kind),
+      h("span", { class: "muted small num" }, `${num(f.count)}×${f.resolved ? ", fixed later" : ""}`),
+    ),
+    h("code", { class: "small" }, f.signature),
+    f.sample ? h("p", { class: "muted small" }, f.sample) : null,
+  );
+}
+
 function aside(d) {
   const s = d.session;
   const mems = d.memories;
@@ -435,6 +457,12 @@ function aside(d) {
               : null,
           )
         : h("p", { class: "muted small" }, "Nothing from this session became a memory."),
+    ),
+    section(
+      `Stuck patterns (${num(d.findings.length)})`,
+      d.findings.length
+        ? h("ul", { class: "side-list card pad" }, d.findings.map(findingItem))
+        : h("p", { class: "muted small" }, "No repeated failures or loops found."),
     ),
     section(
       `Context packs received (${num(d.injections.length)})`,

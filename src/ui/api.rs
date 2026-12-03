@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::router::{ApiError, ApiResult, Ctx, Params, Route};
 use super::security::sanitize;
 use super::server::{Method, Request, Response};
+use crate::diagnose;
 use crate::model::{Kind, Status};
 use crate::paths;
 use crate::store::{
@@ -350,11 +351,35 @@ fn session_detail(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
     let d = read_store(ctx)?
         .ui_session_detail(harness, id)?
         .ok_or(ApiError::NotFound)?;
+    let store = read_store(ctx)?;
+    let opts = diagnose::Options {
+        session: Some(id.to_owned()),
+        ..diagnose::Options::default()
+    };
+    let findings = diagnose::run(&store, &opts, 0)?;
     ok(&json!({
         "session": session_json(&d.session),
         "memories": d.memories.iter().map(memory_brief_json).collect::<Vec<_>>(),
         "injections": d.injections.iter().map(injection_brief_json).collect::<Vec<_>>(),
+        "findings": findings
+            .iter()
+            .filter(|f| f.harness == harness)
+            .map(finding_json)
+            .collect::<Vec<_>>(),
     }))
+}
+
+/// A diagnose finding for the dashboard; log-derived text is sanitized.
+fn finding_json(f: &diagnose::Finding) -> Value {
+    json!({
+        "kind": f.kind.as_str(),
+        "count": f.count,
+        "signature": sanitize(&f.signature),
+        "sample": sanitize(&f.sample),
+        "first_line": f.first_line,
+        "last_line": f.last_line,
+        "resolved": f.resolved,
+    })
 }
 
 fn session_events(ctx: &Ctx, req: &Request, p: &Params) -> ApiResult {

@@ -175,6 +175,12 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
 - Levels: ok, warn, fail, skip (tool not installed / no database). Exit 1 only on fail; `--json` for scripts. Each non-ok check carries a `fix`.
 - It never creates files (a read-only open of the WAL database may create `-shm`/`-wal` sidecars). The hook log only records errors, so "did it fire?" is answered from timestamps in the database.
 
+## Diagnose (`diagnose`, `recalla diagnose`, D-036)
+- `diagnose::analyze` is pure: one pass per session pairs each tool call with its result by `tool_id` and runs four detectors (repeated failure, same-error retry, edit churn, wasted stretch). Signatures normalize the call (command, path, query) and the first error line (digits masked, `Exit code` header skipped).
+- `Store::tool_events(session, project, since, limit)` is the only read (SQL stays in `store`). The CLI defaults to the current project and the last 30 days.
+- `feed::remember` (`--remember`, opt-in) writes a project-scoped Gotcha for a command failing repeatedly in 2+ sessions. It stores only the command, never tool output (untrusted); provenance extractor `diagnose` keeps it out of rebuild archiving.
+- UI: `/api/sessions/{harness}/{id}` carries `findings`; the session side panel lists them.
+
 ## Code anchors (`anchor`, `recalla check|confirm`)
 - **Anchoring at extraction**, for Project/Module memories whose key is an existing dir:
   - Candidate identifiers come from the memory text (backticked spans, CamelCase, snake_case).

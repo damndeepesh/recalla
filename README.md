@@ -127,6 +127,7 @@ recalla why <id>              # where a memory came from
 recalla stats                 # what was injected, and its token cost
 recalla doctor                # is it wired up, and did it fire? (hooks, MCP, db, last capture/injection)
 recalla check                 # flag memories whose anchored code changed
+recalla diagnose              # where did my agent get stuck? repeated failures, loops, churn
 recalla confirm <id>          # re-verify a flagged memory (also undoes forget)
 recalla forget <id>           # drop a wrong memory (archived, never deleted)
 recalla hooks uninstall       # remove only Recalla's hook entries

@@ -94,6 +94,37 @@ impl Store {
         Ok(rows)
     }
 
+    /// Tool calls and results for diagnosis, oldest first. `session` matches
+    /// an exact session id or a prefix; `project` matches a working directory
+    /// at or below it (a plain prefix test, so no pattern characters); events
+    /// older than `since_ms` are skipped. Capped at `limit` rows.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn tool_events(
+        &self,
+        session: Option<&str>,
+        project: Option<&str>,
+        since_ms: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<EventRow>, StoreError> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                 FROM events e JOIN sources s ON s.id = e.source_id
+                 WHERE e.kind IN ('tool_call', 'tool_result')
+                   AND (?1 IS NULL OR substr(e.session_id, 1, length(?1)) = ?1)
+                   AND (?2 IS NULL OR e.cwd = ?2
+                        OR substr(e.cwd, 1, length(?2) + 1) = ?2 || '/')
+                   AND (?3 IS NULL OR e.ts >= ?3)
+                 ORDER BY e.id LIMIT ?4",
+            )?
+            .query_map(params![session, project, since_ms, limit], event_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Every memory whose status is in `statuses`, oldest first, with
     /// provenance and anchors (inspection and eval).
     ///

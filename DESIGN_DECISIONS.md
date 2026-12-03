@@ -265,3 +265,14 @@ Dogfooding showed the pack led with fragments ("switched to sonnet now continue"
 - Rejected: an LLM judge (default path stays offline), a numeric "usefulness" score (opaque, untestable), dropping anchored memories by length.
 - Known limit: a rebuild re-counts sightings, inflating `seen_count` on each version bump.
 
+## D-036 `recalla diagnose`: post-hoc failure and loop diagnosis (2026-12-03)
+
+/validate on a pitched "AgentTrace" (timeline viewer, cost analytics, replay) said PIVOT: ccusage, agentsview, claude-devtools and omnilogue already cover viewing and cost, and nobody pays for a local log viewer. The unserved slice is finding where an agent got stuck, across harnesses, and feeding that into memory.
+
+- `diagnose` reads already-parsed tool events (no new parsing, no schema change), pairs call and result by `tool_id`, and reports four patterns: repeated failure (same call, 3+ failures), same-error retry (varied calls, one error, 3+), edit churn (4+ edits to a file within 12 tool calls of each other, 2+ failures inside), wasted stretch (5+ consecutive failures with differing errors). Pure, deterministic, no LLM, no network.
+- `recalla diagnose [--session|--project|--all] [--since DAYS|--all-time] [--json] [--remember]`; the session page in `recalla ui` shows that session's findings (read-only, sanitized).
+- `--remember` (opt-in) stores a project-scoped Gotcha for a command that failed repeatedly in 2+ sessions. Provenance is the sessions involved; the extractor tag is `diagnose`, so rebuilds of rule-extracted memories leave it alone. Confidence 0.6, decays unless confirmed.
+- Security: tool output is untrusted and would reach every later session's context. The stored text is only the failing command in backticks, never the error output, and same-error retries (keyed by error text) are never remembered. Opt-in rather than default for the same reason. Regression test: `hostile_error_output_never_reaches_a_memory`.
+- Rejected: replay, a generic timeline viewer, token/cost analytics (ccusage owns it), a hosted service, a new MCP tool (cap of 4), auto-remember by default, storing the error text.
+- Known limit: Codex and opencode results are only as good as their `is_error` mapping; `diagnose` finds nothing in a harness that never flags errors.
+

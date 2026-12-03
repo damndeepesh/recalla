@@ -14,6 +14,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::anchor;
+use crate::diagnose;
 use crate::doctor;
 use crate::extract;
 use crate::extract::llm::backend::ClaudeCli;
@@ -305,6 +306,33 @@ enum Command {
         project: Option<String>,
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
+        /// Print as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find repeated failures, retry loops and edit churn in past sessions.
+    Diagnose {
+        /// Only this session (id or prefix).
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
+        /// Project directory [default: the git toplevel of the current directory].
+        #[arg(long, value_name = "PROJECT", conflicts_with = "all")]
+        project: Option<String>,
+        /// Every project, not just the current one.
+        #[arg(long)]
+        all: bool,
+        /// Look back this many days [default: 30].
+        #[arg(long, value_name = "DAYS", conflicts_with = "all_time")]
+        since: Option<u32>,
+        /// All history, no look-back limit.
+        #[arg(long = "all-time")]
+        all_time: bool,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+        /// Also store a gotcha (the failing command only, never its output) for
+        /// each command that failed repeatedly in 2+ sessions.
+        #[arg(long)]
+        remember: bool,
         /// Print as JSON.
         #[arg(long)]
         json: bool,
@@ -661,6 +689,33 @@ where
             data_dir,
             json,
         } => run_check(project, data_dir, json, out, err),
+        Command::Diagnose {
+            session,
+            project,
+            all,
+            since,
+            all_time,
+            data_dir,
+            remember,
+            json,
+        } => {
+            let project = if all || session.is_some() {
+                None
+            } else {
+                project.or_else(default_project)
+            };
+            let since_days = if all_time {
+                None
+            } else {
+                Some(since.unwrap_or(diagnose::DEFAULT_SINCE_DAYS))
+            };
+            let opts = diagnose::Options {
+                session,
+                project,
+                since_days,
+            };
+            run_diagnose(&opts, data_dir, (json, remember), out, err)
+        }
         Command::Confirm { id, data_dir } => run_confirm(&id, data_dir, out, err),
         Command::Forget { id, data_dir } => run_forget(&id, data_dir, out, err),
         Command::Promote {
@@ -838,6 +893,68 @@ fn run_check(
             ),
             OK,
         ),
+        Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    }
+}
+
+/// `recalla diagnose`: stuck patterns in past sessions. `(json, remember)`.
+fn run_diagnose(
+    opts: &diagnose::Options,
+    data_dir: Option<PathBuf>,
+    (json, remember): (bool, bool),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    let scope = format!(
+        "{}, {}",
+        opts.project.as_deref().unwrap_or("all projects"),
+        opts.since_days
+            .map_or_else(|| "all history".to_owned(), |d| format!("last {d} days")),
+    );
+    let result = open_existing(&data_dir).and_then(|mut s| {
+        let findings = diagnose::run(&s, opts, now).map_err(|e| e.to_string())?;
+        let fed = if remember {
+            let fed = diagnose::feed::remember(&mut s, &findings).map_err(|e| e.to_string())?;
+            if !fed.created.is_empty() {
+                warn_mirror(&mut s, &data_dir, err);
+            }
+            Some(fed)
+        } else {
+            None
+        };
+        Ok((findings, fed))
+    });
+    match result {
+        Ok((f, fed)) if json => {
+            let mut v = diagnose::report::json(&f, &scope);
+            v["remembered"] = fed.map_or(
+                Value::Null,
+                |d| json!({"created": d.created, "existing": d.existing}),
+            );
+            emit(out, &format!("{v}\n"), OK)
+        }
+        Ok((f, fed)) => {
+            let mut text = diagnose::report::text(&f, &scope);
+            if let Some(d) = fed.filter(|d| !d.created.is_empty() || d.existing > 0) {
+                let _ = writeln!(
+                    text,
+                    "\nremembered {} new gotcha{} ({} already known); review with `recalla search`, undo with `recalla forget <id>`",
+                    d.created.len(),
+                    if d.created.len() == 1 { "" } else { "s" },
+                    d.existing,
+                );
+            }
+            emit(out, &text, OK)
+        }
         Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
     }
 }

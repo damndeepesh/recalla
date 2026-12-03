@@ -507,6 +507,7 @@ fn session_detail_events_and_event_text() {
     for field in ["uid", "kind", "text", "status"] {
         assert!(m.get(field).is_some());
     }
+    assert!(d["findings"].is_array(), "{d}");
     assert_eq!(d["injections"].as_array().unwrap().len(), 3);
     for field in ["id", "at", "est_tokens", "via", "session_id"] {
         assert!(d["injections"][0].get(field).is_some());
