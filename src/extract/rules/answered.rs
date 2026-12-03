@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::anchors_in;
+use super::{anchors_in, decoded};
 use crate::extract::scope::project_scope;
 use crate::extract::{Candidate, EventCtx};
 use crate::model::Kind;
@@ -67,7 +67,9 @@ pub fn extract(ctx: &EventCtx<'_>, project: Option<&str>) -> Vec<Candidate> {
     PAIR.captures_iter(&e.text)
         .filter_map(|c| {
             let (q, a) = (c.get(1)?.as_str(), c.get(2)?.as_str().trim());
-            let text = decision_text(&input, q, a)?;
+            // Option text is JSON-decoded here, so redact it again like every
+            // other decoded string (ingest redacts only the escaped form).
+            let text = decoded(&decision_text(&input, q, a)?);
             Some(Candidate {
                 kind: Kind::Decision,
                 anchors: anchors_in(&text),
@@ -240,6 +242,21 @@ mod tests {
         ] {
             assert!(run(&qs, ans).is_empty(), "{ans}");
         }
+    }
+
+    #[test]
+    fn a_secret_in_an_option_description_is_redacted() {
+        let key = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let qs = json!([{
+            "question": "Which deploy account should we use for staging?",
+            "options": [{"label": "staging-account", "description": format!("Uses key {key} for access")}]
+        }]);
+        let got = run(
+            &qs,
+            r#""Which deploy account should we use for staging?"="staging-account""#,
+        );
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].contains(&key), "{}", got[0]);
     }
 
     #[test]
