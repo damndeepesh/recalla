@@ -229,6 +229,41 @@ enum Command {
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
     },
+    /// Set everything up in one go: hooks, session history, MCP, then a health check.
+    Init {
+        /// Skip the confirmation prompt (required when not on a terminal).
+        #[arg(long)]
+        yes: bool,
+        /// Show what would happen; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not install the Claude Code hooks.
+        #[arg(long)]
+        no_hooks: bool,
+        /// Do not import session history.
+        #[arg(long)]
+        no_backfill: bool,
+        /// Do not register the MCP server.
+        #[arg(long)]
+        no_mcp: bool,
+        /// Also recall memories anchored to a file before Read/Edit/Write.
+        #[arg(long)]
+        file_recall: bool,
+        /// Claude Code settings file [default: `$CLAUDE_CONFIG_DIR/settings.json` or `~/.claude/settings.json`].
+        #[arg(long, value_name = "PATH")]
+        settings: Option<PathBuf>,
+        /// Claude config dir to import from [default: `$CLAUDE_CONFIG_DIR` or `~/.claude`].
+        #[arg(long, value_name = "DIR")]
+        root: Option<PathBuf>,
+        /// Codex home to import from.
+        #[arg(long, value_name = "DIR")]
+        codex_root: Option<PathBuf>,
+        /// opencode data dir to import from.
+        #[arg(long, value_name = "DIR")]
+        opencode_root: Option<PathBuf>,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
     /// Check that Recalla is wired up and has fired (hooks, MCP, database, last capture/injection).
     Doctor {
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
@@ -657,6 +692,46 @@ where
             file_recall,
             data_dir,
         } => run_hooks(action, settings, dry_run, file_recall, data_dir, out, err),
+        Command::Init {
+            yes,
+            dry_run,
+            no_hooks,
+            no_backfill,
+            no_mcp,
+            file_recall,
+            settings,
+            root,
+            codex_root,
+            opencode_root,
+            data_dir,
+        } => {
+            let data_dir = match resolve_data_dir(data_dir) {
+                Ok(d) => d,
+                Err(msg) => return emit(err, &msg, USAGE),
+            };
+            let args = crate::init_cmd::Args {
+                yes,
+                dry_run,
+                no_hooks,
+                no_backfill,
+                no_mcp,
+                file_recall,
+                settings,
+                root,
+                codex_root,
+                opencode_root,
+                data_dir,
+            };
+            crate::init_cmd::execute(
+                &args,
+                io::stdin().is_terminal(),
+                &mut io::stdin().lock(),
+                &crate::init_cmd::OnPath,
+                &mut |a, mut o: &mut dyn Write, mut e: &mut dyn Write| run(a, &mut o, &mut e),
+                out,
+                err,
+            )
+        }
         Command::Doctor {
             data_dir,
             settings,
