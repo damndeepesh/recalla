@@ -44,8 +44,9 @@ pub struct Fed {
 pub fn remember(store: &mut Store, findings: &[Finding]) -> Result<Fed, StoreError> {
     let mut groups: BTreeMap<(String, &str), Vec<&Finding>> = BTreeMap::new();
     for f in findings {
-        // Same-error retries are keyed by error text, which is untrusted.
-        if f.kind != FindingKind::RepeatedFailure {
+        // Same-error retries are keyed by error text, which is untrusted, and
+        // URL, query or pattern signatures can carry web-derived text.
+        if f.kind != FindingKind::RepeatedFailure || !is_shell_call(&f.signature) {
             continue;
         }
         let Some(cwd) = f.project.as_deref() else {
@@ -102,6 +103,16 @@ pub fn remember(store: &mut Store, findings: &[Finding]) -> Result<Fed, StoreErr
     Ok(fed)
 }
 
+/// Tools whose signature is a shell command the agent chose to run.
+const SHELL_TOOLS: [&str; 4] = ["Bash", "shell", "exec_command", "local_shell"];
+
+/// True when `signature` is `<shell tool>: <command>`.
+fn is_shell_call(signature: &str) -> bool {
+    signature
+        .split_once(": ")
+        .is_some_and(|(tool, cmd)| SHELL_TOOLS.contains(&tool) && !cmd.trim().is_empty())
+}
+
 /// `` `cmd` keeps failing in this project. `` The command is the agent's own
 /// call; the error output is deliberately left out (see the module docs).
 /// Counts are left out too, so a rerun maps to the same memory.
@@ -150,6 +161,24 @@ mod tests {
         let t = gotcha_text(&format!("Bash: deploy {key} {}", "x".repeat(400)));
         assert!(!t.contains(&key), "{t}");
         assert!(t.chars().count() <= MAX_CALL_CHARS + 40, "{t}");
+    }
+
+    #[test]
+    fn only_shell_commands_are_remembered() {
+        let mut store = Store::open_in_memory().unwrap();
+        for sig in [
+            "WebFetch: https://x.example/a",
+            "WebSearch: how to",
+            "Grep: pattern",
+            "mcp__x__y: z",
+            "Bash",
+        ] {
+            let two = [f("s1", sig, "e"), f("s2", sig, "e")];
+            assert_eq!(remember(&mut store, &two).unwrap(), Fed::default(), "{sig}");
+        }
+        assert!(is_shell_call("shell: ls -la"));
+        assert!(is_shell_call("exec_command: make check"));
+        assert!(!is_shell_call("Bash: "));
     }
 
     #[test]
