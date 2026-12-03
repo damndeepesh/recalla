@@ -276,3 +276,10 @@ Dogfooding showed the pack led with fragments ("switched to sonnet now continue"
 - Rejected: replay, a generic timeline viewer, token/cost analytics (ccusage owns it), a hosted service, a new MCP tool (cap of 4), auto-remember by default, storing the error text.
 - Known limit: Codex and opencode results are only as good as their `is_error` mapping; `diagnose` finds nothing in a harness that never flags errors.
 
+## D-037 Replaying history is not a new sighting (2026-12-03)
+
+Context: `extract --rebuild` and every `EXTRACTOR_VERSION` bump re-run the rules over all events; each duplicate insert added 1 to `seen_count` and refreshed `updated_at`, so counts doubled per rebuild (a command seen 38 times showed 76) and the pack's decay saw every memory as freshly updated.
+Decision: in `insert_in`, a duplicate from a backfill whose provenance row already exists is a replay: no `seen_count` bump, no `updated_at` refresh (confidence still takes the max). Anything else (`remember`, capture, a new source line) still counts.
+Why: sightings measure how often something happened, not how often we parsed it; ranking and decay must not drift with tool upgrades.
+Rejected: resetting counts at rebuild (loses real history), a separate counter column (schema change for no gain).
+

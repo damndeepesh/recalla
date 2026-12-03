@@ -173,13 +173,8 @@ fn insert_in(
             r.get(0)
         })
         .optional()?;
-    let (id, outcome) = if let Some(id) = existing {
-        tx.execute(
-            "UPDATE memories SET seen_count = seen_count + 1,
-                 confidence = max(confidence, ?2), updated_at = ?3 WHERE id = ?1",
-            params![id, new.confidence, now],
-        )?;
-        (id, Insert::Duplicate(uid))
+    let id = if let Some(id) = existing {
+        id
     } else {
         let (project, path) = new.scope.parts();
         tx.execute(
@@ -198,9 +193,9 @@ fn insert_in(
                 now
             ],
         )?;
-        (tx.last_insert_rowid(), Insert::Inserted(uid))
+        tx.last_insert_rowid()
     };
-    tx.execute(
+    let new_provenance = tx.execute(
         "INSERT OR IGNORE INTO provenance
              (memory_id, origin, harness, session_id, message_uuid, source_path, line,
               git_commit, created_at)
@@ -217,7 +212,26 @@ fn insert_in(
             now
         ],
     )?;
-    Ok(outcome)
+    if existing.is_none() {
+        return Ok(Insert::Inserted(uid));
+    }
+    // Re-extracting a source line already on record (a rebuild or extractor
+    // upgrade replays history) is not a new sighting: it must not inflate
+    // `seen_count` or refresh `updated_at`, which the pack's decay reads.
+    let replay = new_provenance == 0 && prov.origin == Origin::Backfill;
+    if replay {
+        tx.execute(
+            "UPDATE memories SET confidence = max(confidence, ?2) WHERE id = ?1",
+            params![id, new.confidence],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE memories SET seen_count = seen_count + 1,
+                 confidence = max(confidence, ?2), updated_at = ?3 WHERE id = ?1",
+            params![id, new.confidence, now],
+        )?;
+    }
+    Ok(Insert::Duplicate(uid))
 }
 
 /// Default time a statement waits on another writer.
@@ -666,7 +680,23 @@ mod tests {
         s.insert(&mem("a"), &prov(1)).unwrap();
         let m = s.get(&uid).unwrap().unwrap();
         assert_eq!(m.provenance.len(), 2);
-        assert_eq!(m.seen_count, 4);
+        // A repeated `remember` counts; replaying the same backfill line does not.
+        assert_eq!(m.seen_count, 3);
+    }
+
+    #[test]
+    fn replaying_a_backfill_line_is_not_a_new_sighting() {
+        let clock = Arc::new(AtomicI64::new(1000));
+        let mut s = store_at(&clock);
+        let uid = s.insert(&mem("a"), &prov(1)).unwrap().uid().to_owned();
+        clock.store(5000, Ordering::SeqCst);
+        s.insert(&mem("a"), &prov(1)).unwrap();
+        let m = s.get(&uid).unwrap().unwrap();
+        assert_eq!((m.seen_count, m.updated_at), (1, 1000));
+        // A different line is a real second sighting.
+        s.insert(&mem("a"), &prov(2)).unwrap();
+        let m = s.get(&uid).unwrap().unwrap();
+        assert_eq!((m.seen_count, m.updated_at), (2, 5000));
     }
 
     #[test]

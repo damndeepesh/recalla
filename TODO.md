@@ -40,6 +40,6 @@
 - [x] feature/harness-opencode: opencode backfill via read-only SQLite export (D-032); verified on a real database
 - [x] feature/pack-gate: quality gate, rationale join, documented-command filter, extractor v4 (D-035)
 - [x] feature/diagnose: detectors, CLI, opt-in memory feed, session-page panel (D-036; plan .agent/plans/diagnose.md)
-- [ ] follow-ups: capture AskUserQuestion answers (question + chosen answer) as decisions; rebuild inflates seen_count; e2e `rerun is a no-op` + rebuild checks fail when a real opencode DB exists on the machine
+- [ ] follow-ups: capture AskUserQuestion answers (question + chosen answer) as decisions; e2e `rerun is a no-op` + rebuild checks fail when a real opencode DB exists on the machine
 - [ ] harnesses next: Copilot CLI, Gemini CLI / agy, Cursor transcripts (plan: .agent/plans/harnesses.md)
 - [x] chore/release-0.3.2: version, changelog, web version (not published; owner go needed)

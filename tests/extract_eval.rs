@@ -299,6 +299,12 @@ fn rebuild_archives_and_re_extracts_the_same_set() {
         t
     };
     let before = texts(&env.active());
+    let counts = |ms: &[Memory]| {
+        let mut c: Vec<_> = ms.iter().map(|m| (m.text.clone(), m.seen_count)).collect();
+        c.sort();
+        c
+    };
+    let seen_before = counts(&env.active());
 
     let rebuilt = env.extract(true);
     assert!(rebuilt.restarted);
@@ -306,6 +312,8 @@ fn rebuild_archives_and_re_extracts_the_same_set() {
     assert_eq!(rebuilt.memories_archived_for_rebuild, before.len() as u64);
     assert_eq!(rebuilt.new_total(), 0);
     assert_eq!(texts(&env.active()), before);
+    // Replaying history is not a new sighting: counts do not inflate.
+    assert_eq!(counts(&env.active()), seen_before);
     // Nothing was lost along the way: still no archived leftovers.
     assert!(
         env.store()

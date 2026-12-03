@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Packs skip procedures already documented in the project's AGENTS.md/CLAUDE.md and show at most 3 commands.
 
 ### Fixed
+- A rebuild or extractor upgrade no longer inflates `seen_count` or refreshes `updated_at` (replayed history is not a new sighting, D-037).
 - Text inside `<pasted_content>` is no longer mined for memories.
 
 ## [0.3.2] - 2026-11-25
