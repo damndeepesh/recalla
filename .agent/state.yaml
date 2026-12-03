@@ -1,9 +1,9 @@
 updated: 2026-12-03
 milestone: v0.4 (dev)
-branch: dev
-task: "dev holds pack-gate, diagnose, seen-count fix, e2e fix, question decisions (all local, not pushed); next: pick from ROADMAP/harnesses"
-plan: null
-status: ready
+branch: feature/team-sync
+task: "team-sync plan written, awaiting owner go + decision (received team memories: auto in packs vs confirm first); init+installer (D-039) already on dev"
+plan: .agent/plans/team-sync.md
+status: blocked_on_owner
 done:
   - "2026-12-03 on dev (local): pack quality gate D-035, recalla diagnose D-036, seen_count replay fix D-037, AskUserQuestion decisions D-038, e2e 88/88 (cherry-picked 2ff6887+8c2d613 from release branch)"
   - "feature/diagnose (D-036): recalla diagnose + opt-in --remember (command only, security-reviewed) + session-page panel; real-DB run found 4 genuine findings in 0.6s; browser-verified"
