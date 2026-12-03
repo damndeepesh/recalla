@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added
 - `recalla extract --llm [--yes] [--dry-run] [--max-chunks N] [--json]`: opt-in second extraction pass through your own `claude` CLI (subscription, no API key). Shows an estimate and asks first; resumable after a usage limit; adds self-contained memories at confidence <= 0.6 tagged `extractor=llm` (shown by `why`). Never demotes existing memories (D-033).
 
+### Changed
+- Quality gate on rule-extracted decisions and preferences: fragments, workflow chatter, unresolvable references ("option 1"), pasted skill arguments and unexplained assistant narration no longer become memories; a decision keeps a directly following "Because..." sentence (D-035). The next `extract` re-runs history (extractor v4) and archives what no longer passes.
+- Packs skip procedures already documented in the project's AGENTS.md/CLAUDE.md and show at most 3 commands.
+
 ### Fixed
 - Text inside `<pasted_content>` is no longer mined for memories.
 

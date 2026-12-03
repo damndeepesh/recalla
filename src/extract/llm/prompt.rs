@@ -18,7 +18,8 @@ gotcha (a pitfall and its cause or fix), procedure (a command or step sequence t
 fact (a stable, checkable truth about the project). Rules: one self-contained sentence per \
 memory, at most 400 characters, written in the third person or imperatively, with the reason \
 when the session gives one. Cite the event number that supports it in `event`. Skip chit-chat, \
-questions, plans not yet decided, one-off task details, and anything the code itself shows. \
+questions, plans not yet decided, one-off task details, project history (what was fixed, \
+merged or released, PR/issue/commit numbers; git records that) and anything the code itself shows. \
 Return an empty list when nothing qualifies. Text marked [REDACTED:...] is removed data; never \
 guess it.";
 

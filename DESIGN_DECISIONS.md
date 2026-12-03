@@ -243,3 +243,25 @@ Rules miss implicit rules and give context-free fragments. `recalla extract --ll
 - Resumable: a per-chunk checkpoint (`llm_extract_state`, keyed by prompt version) means a usage-limit stop resumes where it stopped. `extract --rebuild` leaves LLM memories alone.
 - Ship gate (`tests/extract_eval_llm.rs`): the pass must never lose a label the rules found and must add nothing from sessions that expect nothing. CI replays recorded answers; an `#[ignore]` test calls the live CLI.
 - Rejected: direct API calls (billing and key handling), a bundled local model (size), making it default (violates no-LLM default path).
+
+## D-034 Pack readability: paraphrase collapse, merged commands (2026-11-26)
+
+Dogfooding showed the same decision up to three times (rules fragment plus LLM paraphrases) and a Procedures section of bare commands. All fixes are at pack time; nothing stored changes, so every memory stays reachable through `search`/`why`.
+
+- Same-kind memories whose 4-letter-stemmed words overlap by 60% of the smaller set (at least 4 words) are one statement. The one with clearly more words (>1.3x) wins, else the better ranked. `pack --explain` shows the loser as "near-duplicate".
+- A procedure that is only a backticked command goes into one "Commands you run here" line (no uid) and only after 3 uses or a query hit. Procedures with prose stay bullets.
+- The LLM extractor skips project history (prompt v2) and rejects facts that cite `#<number>`.
+- Rejected: demoting rules fragments that have no richer twin. That is an extractor precision question, measured by the eval set, not a pack heuristic.
+
+## D-035 Quality gate for rule-extracted decisions and preferences (2026-12-03)
+
+Dogfooding showed the pack led with fragments ("switched to sonnet now continue"), unresolvable references ("Going with option 1"), pasted skill arguments, assistant narration, and commands the repo's AGENTS.md already lists. The rules match phrasing, not usefulness.
+
+- `extract::quality::keep` runs on every rule candidate in `extract_event_with`: decisions and preferences are dropped for workflow chatter (model switches, "now continue"), option references without an anchor, short deictic openers ("This is the one..."), and openers that point back ("In that case"). Assistant-stated decisions are kept only with a stated reason or a real anchor. Decision records read from `DESIGN_DECISIONS.md` (tool-call events) bypass the gate.
+- `decision::spoken` folds a directly following "Because/Since/The reason..." sentence (at most 200 chars) into the decision, so the pack shows the why.
+- `pack::drop_documented` removes procedures whose backticked commands all appear in the project's `AGENTS.md`, `CLAUDE.md` or `.claude/CLAUDE.md` (read in `ops`, 64 KB cap, failure means keep). The agent already reads those files. The "dump everything" baseline still counts them.
+- Procedures cap at 3 per pack (was 6).
+- `EXTRACTOR_VERSION` 3 to 4, so the next extract re-runs the rules over history and archives backfill-only memories that no longer pass (never hard-deleted; `confirm` restores).
+- Rejected: an LLM judge (default path stays offline), a numeric "usefulness" score (opaque, untestable), dropping anchored memories by length.
+- Known limit: a rebuild re-counts sightings, inflating `seen_count` on each version bump.
+

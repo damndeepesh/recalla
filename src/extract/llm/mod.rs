@@ -12,7 +12,7 @@ pub mod validate;
 
 /// Bump when the prompt or schema changes, so a checkpoint made with an older
 /// one is not mistaken for current work.
-pub const PROMPT_VERSION: u32 = 1;
+pub const PROMPT_VERSION: u32 = 2;
 
 /// Confidence ceiling for LLM memories until a human confirms them.
 pub const MAX_CONFIDENCE: f32 = 0.6;

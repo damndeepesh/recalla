@@ -113,6 +113,14 @@ fn build_pack(store: &Store, args: &PackArgs) -> Result<(pack::Pack, Baseline), 
         }
         None => (memories, HashMap::new()),
     };
+    let baseline = Baseline {
+        candidate_count: memories.len(),
+        candidate_tokens: pack::unbounded_tokens(&memories),
+    };
+    let memories = match project {
+        Some(root) => pack::drop_documented(memories, &project_docs(Path::new(root))),
+        None => memories,
+    };
     let label = project.map_or("global", |p| {
         Path::new(p)
             .file_name()
@@ -125,11 +133,29 @@ fn build_pack(store: &Store, args: &PackArgs) -> Result<(pack::Pack, Baseline), 
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or(0);
     let built = pack::build(&memories, args.budget, label, &boosts, now);
-    let baseline = Baseline {
-        candidate_count: memories.len(),
-        candidate_tokens: pack::unbounded_tokens(&memories),
-    };
     Ok((built, baseline))
+}
+
+/// Instruction files the agent loads on its own, concatenated. Missing or
+/// unreadable files count as empty: a pack never fails over them.
+const DOC_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
+/// Per-file read cap; instruction files are small, a huge one is not one.
+const DOC_MAX_BYTES: u64 = 64 * 1024;
+
+fn project_docs(root: &Path) -> String {
+    use std::io::Read;
+    let mut out = String::new();
+    for name in DOC_FILES {
+        let Ok(file) = std::fs::File::open(root.join(name)) else {
+            continue;
+        };
+        let mut buf = String::new();
+        if file.take(DOC_MAX_BYTES).read_to_string(&mut buf).is_ok() {
+            out.push_str(&buf);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Time the staleness check may take before a pack is built.

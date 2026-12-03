@@ -1,10 +1,13 @@
-updated: 2026-11-24
+updated: 2026-12-03
 milestone: v0.4 (dev)
-branch: dev
-task: "extract-llm squash-merged into dev (local, not pushed); next: pack-quality, harnesses"
-plan: .agent/plans/extract-llm.md
-status: ready
+branch: feature/pack-gate
+task: "pack quality gate: drop fragments/chatter, keep rationale, skip documented commands (builds on D-034 cherry-picked from old feature/pack-quality)"
+plan: .agent/plans/pack-quality.md
+status: review
 done:
+  - "feature/pack-gate (local, make check green): quality gate, rationale join, documented-command filter, extractor v4 (D-035); scratch real-DB pack 340->202 tok. e2e has 8 pre-existing failures on dev too (real opencode DB on this machine)"
+  - "founder analysis 2026-12-03 (docs/founder/team-recalla-2026-12-03.md): paid team tier = RESEARCH-MORE, 43/100; do not build hosted tier yet"
+  - "0.3.3 prepped on chore/release-0.3.3 (extract --llm, pasted-content fix); owner go given 2026-12-03; PR to main, tag after merge"
   - "dogfood 2026-11-26: fix/extract-skip-pasted (d7e63b4, check green, unmerged): pasted_content no longer mined (a CI log line became a preference). Findings: installed binary is 0.3.0 (stale); pack is mostly bare procedures + context-free decisions; real design knowledge (extract-llm spike/verdict) never reaches memory"
   - "0.3.2 prepped on chore/release-0.3.2 (exe-path fix, Windows zip, opencode); NOT published, needs owner go"
   - "opencode harness: store::foreign read-only reader, harness::opencode export+parser, --opencode-root, UI sync; tests/opencode.rs; real DB smoke ok (2 sessions)"
@@ -29,6 +32,8 @@ done:
   - "step 2: recalla doctor (10 checks, read-only, --json); merged #54"
   - "step 1 done: make live 7/7, e2e 85/85, SessionStart tail catch-up; merged #53"
 next:
+  - "merge feature/pack-gate into dev (local); then AskUserQuestion answers as decisions; fix seen_count inflation on rebuild"
+  - "owner decision: run team-memory validation (free git-based sync + 12-15 eng-lead interviews, kill date 2027-03-03) or stay single-dev OSS"
   - harnesses: Copilot CLI (no local data to verify), Gemini CLI vs agy (~/.gemini/antigravity-cli is a different product), Cursor JSONL transcripts
   - per-file bench probe set (bench/, needs REPOS) to decide default-on for --file-recall
   - owner: release go (0.3.1 Windows hotfix and/or v0.4.0), memorybench judge keys

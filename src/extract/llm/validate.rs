@@ -4,6 +4,9 @@
 //! event must exist in the chunk, and the text must survive `redact`
 //! unchanged and contain no control characters.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::Value;
 
 use super::MAX_CONFIDENCE;
@@ -14,6 +17,8 @@ use crate::model::{Kind, normalize};
 use crate::pack::is_invisible;
 use crate::redact::redact;
 use crate::store::EventRow;
+
+static ISSUE_REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#\d+").expect("valid regex"));
 
 const MIN_CHARS: usize = 12;
 const MAX_CHARS: usize = 400;
@@ -40,6 +45,8 @@ pub enum Reject {
     Control,
     BadRef,
     OverCap,
+    /// A fact that records history (cites a PR or issue number) instead of a lasting truth.
+    History,
 }
 
 /// Validates `answer` (the `memories` object) against `chunk`.
@@ -96,6 +103,9 @@ fn one(item: &Value, chunk: &[EventRow], project: Option<&str>) -> Result<Accept
     }
     if is_question(&text) {
         return Err(Reject::Question);
+    }
+    if kind == Kind::Fact && ISSUE_REF.is_match(&text) {
+        return Err(Reject::History);
     }
     if !redact(&text).is_clean() {
         return Err(Reject::Secret);
@@ -160,6 +170,16 @@ mod tests {
         assert_eq!(ok[0].candidate.kind, Kind::Decision);
         assert!((ok[0].candidate.confidence - MAX_CONFIDENCE).abs() < f32::EPSILON);
         assert_eq!(ok[0].candidate.scope, Scope::Project("/work/app".into()));
+    }
+
+    #[test]
+    fn facts_that_record_history_are_rejected_but_decisions_may_cite_issues() {
+        let (ok, bad) = run(&json!([
+            {"kind": "fact", "text": "The dashboard login bug was fixed by PRs #36 and #39.", "event": 0},
+            {"kind": "decision", "text": "Redaction issues #4-#8 need an Opus review before work starts.", "event": 0},
+        ]));
+        assert_eq!(bad, [Reject::History]);
+        assert_eq!(ok.len(), 1);
     }
 
     #[test]

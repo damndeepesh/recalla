@@ -127,6 +127,9 @@ flowchart LR
 - Eval gate: `tests/extract_eval.rs` over 11 synthetic sessions / 52 labels requires zero false positives. Real-data review is a standing step, because an eval written alongside the rules overfits.
 - Measured: 2,751 real events extracted in 26 ms.
 
+### Quality gate (`extract::quality`, D-035)
+Every rule candidate passes `quality::keep` in `extract_event_with`. Decisions and preferences from conversation are dropped for chatter, anchorless option references, short deictic openers and pointers back ("In that case"); assistant-stated decisions need a reason or an anchor. Decision records from `DESIGN_DECISIONS.md` bypass it. `decision::spoken` appends a following "Because..." sentence. Pure and deterministic; no LLM.
+
 ## LLM extractor (`extract::llm`, `llm_cmd`, `recalla extract --llm`)
 
 Opt-in second pass; see D-033 for the decisions. `chunker` groups redacted events into bounded chunks; `prompt` (versioned) asks for JSON memories citing event numbers; `backend` is a trait with `ClaudeCli` (spawns `claude -p`, env scrubbed) and test fakes; `validate` rejects untrusted output; `run` stores survivors through the normal pipeline as `Trust::Untrusted` and tags them `extractor='llm'`. Progress is one row in `llm_extract_state` (schema v9), so a usage-limit stop resumes at the next chunk. `llm_cmd` owns consent, estimate and exit codes (2 refused, 1 fatal stop).
@@ -138,6 +141,7 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
 - Score = kind weight × confidence × (1 + ln seen_count) × recency (90-day half-life floor 0.5). `--query` multiplies BM25 hits by 1.5 + normalized rank. Ties break on uid.
 - Greedy fill in rank order with per-section caps (procedures ≤6 …); fixed section order: Preferences, Gotchas, Decisions, Procedures, Tasks, Facts, Needs re-verify ⚠.
 - Budget enforced on `est_tokens = ceil(bytes/3) + 2/line`, which overestimates real tokens (D-016). A property test covers 500 random sets.
+- Before ranking, `ops::build_pack` drops procedures whose commands the project's AGENTS.md/CLAUDE.md already contain (`pack::drop_documented`); procedures cap at 3.
 - Ledger: `injections` table (schema v4), one row per non-empty pack with via cli|hook|mcp. `stats` reports totals, per project and most-injected memories.
 - `why <uid-prefix>`: memory, provenance and the stored (redacted) source event text.
 - Preferences are project-scoped unless explicitly global ("in all projects", "everywhere"), so one repo's rules never leak into another's pack.

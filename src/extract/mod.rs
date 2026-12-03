@@ -7,6 +7,7 @@
 pub mod conflict;
 pub mod llm;
 mod pipeline;
+pub mod quality;
 pub mod rules;
 pub mod scope;
 pub mod text;
@@ -17,7 +18,7 @@ use crate::model::{Anchor, Kind, Scope};
 use crate::store::EventRow;
 
 /// Bump when rules change so `extract --rebuild` can re-derive memories.
-pub const EXTRACTOR_VERSION: u32 = 3;
+pub const EXTRACTOR_VERSION: u32 = 4;
 
 /// A memory proposed by a rule. Provenance comes from the source event.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +66,7 @@ pub fn extract_event_with(
     out.extend(rules::procedure::extract(ctx, project));
     out.extend(rules::task::extract(ctx, project));
     out.extend(rules::fact::extract(ctx, project));
+    out.retain(|c| quality::keep(c, ctx.event.kind));
     out
 }
 

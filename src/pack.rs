@@ -33,7 +33,7 @@ const TITLES: [&str; 7] = [
 const REVERIFY: usize = 6;
 /// Most items per section, in `TITLES` order. A wall of one-off commands or
 /// tasks drowns the rules; ranking picks the best within each cap.
-const SECTION_CAP: [usize; 7] = [15, 10, 10, 6, 8, 8, 8];
+const SECTION_CAP: [usize; 7] = [15, 10, 10, 3, 8, 8, 8];
 
 /// Conservative token estimate: `ceil(utf8_bytes / 3)` plus 2 per line.
 #[must_use]
@@ -125,6 +125,10 @@ pub enum Dropped {
     SectionCap,
     /// It would not fit the remaining token budget.
     Budget,
+    /// A richer memory in the pack already says the same thing.
+    NearDuplicate,
+    /// A command run only once or twice, with no query hit: not a habit yet.
+    RareCommand,
 }
 
 impl Dropped {
@@ -133,6 +137,8 @@ impl Dropped {
             Self::NoText => "no visible text",
             Self::SectionCap => "section cap",
             Self::Budget => "over budget",
+            Self::NearDuplicate => "near-duplicate of a richer memory",
+            Self::RareCommand => "command used fewer than 3 times",
         }
     }
 }
@@ -236,6 +242,81 @@ fn overlap(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<
     {
         a.intersection(b).count() as f64 / union as f64
     }
+}
+
+/// Words of `text` cut to 4 letters, so "needs"/"need" and "switched"/"switch"
+/// match (a stem good enough to spot paraphrases, not to read).
+fn stem_set(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| w.chars().take(4).flat_map(char::to_lowercase).collect())
+        .collect()
+}
+
+/// Share of the smaller set found in the other one.
+fn containment(
+    a: &std::collections::HashSet<String>,
+    b: &std::collections::HashSet<String>,
+) -> f64 {
+    let small = a.len().min(b.len());
+    if small < MIN_DUP_WORDS {
+        return 0.0;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    {
+        a.intersection(b).count() as f64 / small as f64
+    }
+}
+
+/// Index of the Procedures section, where bare commands are merged.
+const COMMAND_SECTION: usize = 3;
+/// Candidates (best ranked first) examined for paraphrases.
+const DEDUPE_WINDOW: usize = 300;
+
+/// Uids of memories a richer paraphrase in `ranked` (best first) makes redundant.
+/// Of two same-kind memories that say the same thing, the one with clearly more
+/// words stays, else the better ranked.
+fn near_duplicates(ranked: &[&Memory]) -> std::collections::HashSet<String> {
+    let window = &ranked[..ranked.len().min(DEDUPE_WINDOW)];
+    let stems: Vec<_> = window.iter().map(|m| stem_set(&m.text)).collect();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut gone = std::collections::HashSet::new();
+    for (i, m) in window.iter().enumerate() {
+        if is_bare_command(m) {
+            continue;
+        }
+        let twin = kept.iter().position(|&k| {
+            window[k].kind == m.kind && containment(&stems[i], &stems[k]) >= PARAPHRASE
+        });
+        match twin {
+            Some(pos) if stems[i].len() * 10 > stems[kept[pos]].len() * 13 => {
+                gone.insert(window[kept[pos]].uid.clone());
+                kept[pos] = i;
+            }
+            Some(_) => {
+                gone.insert(m.uid.clone());
+            }
+            None => kept.push(i),
+        }
+    }
+    gone
+}
+
+/// Stemmed-word containment at which two same-kind memories are one statement.
+const PARAPHRASE: f64 = 0.6;
+/// Too few words say too little to call a paraphrase.
+const MIN_DUP_WORDS: usize = 4;
+/// A bare command must have been run this often to earn a line.
+const MIN_COMMAND_USES: u32 = 3;
+
+/// `` `cmd` `` and nothing else: a habit, not knowledge.
+fn is_bare_command(m: &Memory) -> bool {
+    let t = m.text.trim();
+    m.kind == Kind::Procedure
+        && t.len() > 2
+        && t.starts_with('`')
+        && t.ends_with('`')
+        && !t[1..t.len() - 1].contains('`')
 }
 
 /// Narrows a pack to what a task needs. `hits` are the memories matching the
@@ -385,6 +466,49 @@ fn item(m: &Memory) -> Option<(String, String)> {
     Some((format!("- {text}{seen}{reason} [{uid8}]"), text))
 }
 
+/// Procedures whose backticked commands all appear in the project's own
+/// instruction files are dropped: the agent already reads those files, so the
+/// pack would only spend tokens repeating them. A procedure with no
+/// backticked command is compared as a whole. Everything else passes.
+#[must_use]
+pub fn drop_documented(memories: Vec<Memory>, docs: &str) -> Vec<Memory> {
+    if docs.is_empty() {
+        return memories;
+    }
+    let docs = squash_ws(docs);
+    memories
+        .into_iter()
+        .filter(|m| m.kind != Kind::Procedure || !is_documented(&m.text, &docs))
+        .collect()
+}
+
+/// Shortest command worth matching; avoids a one-word hit like `ls`.
+const MIN_COMMAND_CHARS: usize = 4;
+
+fn is_documented(text: &str, docs: &str) -> bool {
+    let spans = backticked(text);
+    let needles: Vec<String> = if spans.is_empty() {
+        vec![squash_ws(text)]
+    } else {
+        spans.iter().map(|s| squash_ws(s)).collect()
+    };
+    needles
+        .iter()
+        .all(|n| n.chars().count() >= MIN_COMMAND_CHARS && docs.contains(n.as_str()))
+}
+
+fn backticked(text: &str) -> Vec<&str> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| !s.trim().is_empty())
+        .collect()
+}
+
+fn squash_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The "dump everything" baseline: estimated tokens if every candidate were
 /// injected. It is the sum of [`est_tokens`] of each candidate's rendered
 /// item line (the same line [`build`] emits, so uncapped by section caps and
@@ -440,8 +564,11 @@ pub fn build(
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.uid.cmp(&b.2.uid)));
     let mut decisions: Vec<Decision> = Vec::with_capacity(ranked.len());
+    let duplicates = near_duplicates(&ranked.iter().map(|r| r.2).collect::<Vec<_>>());
 
     let mut sections: [Vec<String>; TITLES.len()] = Default::default();
+    // Bare commands share one line in the Procedures section.
+    let mut commands: Vec<String> = Vec::new();
     let mut included: Vec<(&Memory, String)> = Vec::new();
     for (parts, score, m) in ranked {
         let s = section(m);
@@ -459,19 +586,40 @@ pub fn build(
             decisions.push(decision);
             continue;
         };
-        if sections[s].len() >= SECTION_CAP[s] {
+        if duplicates.contains(&m.uid) {
+            decision.dropped = Some(Dropped::NearDuplicate);
+            decisions.push(decision);
+            continue;
+        }
+        let command = is_bare_command(m);
+        if command && m.seen_count < MIN_COMMAND_USES && !query_hits.contains_key(&m.uid) {
+            decision.dropped = Some(Dropped::RareCommand);
+            decisions.push(decision);
+            continue;
+        }
+        let used = sections[s].len()
+            + if s == COMMAND_SECTION {
+                commands.len()
+            } else {
+                0
+            };
+        if used >= SECTION_CAP[s] {
             decision.dropped = Some(Dropped::SectionCap);
             decisions.push(decision);
             continue;
         }
         let mut next = cost;
-        if sections[s].is_empty() {
+        if used == 0 {
             next.add("## ".len() + TITLES[s].len());
         }
         next.add(line.len());
         if next.est() <= budget {
             cost = next;
-            sections[s].push(line);
+            if command {
+                commands.push(format!("{text} ({}×)", m.seen_count));
+            } else {
+                sections[s].push(line);
+            }
             included.push((m, text));
         } else {
             decision.dropped = Some(Dropped::Budget);
@@ -482,18 +630,45 @@ pub fn build(
         return empty(decisions);
     }
 
+    let (shown, markdown) = render_pack(&label, budget, &sections, &commands, cost.est());
+    Pack {
+        json: pack_json(&label, budget, shown, &included),
+        markdown,
+        est_tokens: shown,
+        included_uids: included.iter().map(|(m, _)| m.uid.clone()).collect(),
+        decisions,
+    }
+}
+
+/// Renders the sections and shows the true token estimate in the header:
+/// re-renders until the header's number is the estimate of the text containing
+/// it (digits only shrink, so this ends quickly). `planned`, the planning
+/// estimate, is a safe upper bound if it doesn't.
+fn render_pack(
+    label: &str,
+    budget: usize,
+    sections: &[Vec<String>; TITLES.len()],
+    commands: &[String],
+    planned: usize,
+) -> (usize, String) {
     let render = |est: usize| {
-        let mut lines = vec![header(&label, est, budget)];
-        for (title, items) in TITLES.iter().zip(&sections).filter(|(_, i)| !i.is_empty()) {
+        let mut lines = vec![header(label, est, budget)];
+        for (i, (title, items)) in TITLES.iter().zip(sections).enumerate() {
+            let merged = (i == COMMAND_SECTION && !commands.is_empty())
+                .then(|| format!("- Commands you run here: {}", commands.join(" · ")));
+            if items.is_empty() && merged.is_none() {
+                continue;
+            }
             lines.push(format!("## {title}"));
             lines.extend(items.iter().cloned());
+            lines.extend(merged);
         }
         lines.join("\n")
     };
     // Show the true estimate: re-render until the header's number is the
     // estimate of the text containing it (digits only shrink, so this ends
     // quickly). The planned estimate is a safe upper bound if it doesn't.
-    let (mut shown, mut markdown) = (cost.est(), String::new());
+    let (mut shown, mut markdown) = (planned, String::new());
     for _ in 0..8 {
         markdown = render(shown);
         let actual = est_tokens(&markdown);
@@ -503,17 +678,10 @@ pub fn build(
         shown = actual;
     }
     if est_tokens(&markdown) != shown {
-        shown = cost.est();
+        shown = planned;
         markdown = render(shown);
     }
-
-    Pack {
-        json: pack_json(&label, budget, shown, &included),
-        markdown,
-        est_tokens: shown,
-        included_uids: included.iter().map(|(m, _)| m.uid.clone()).collect(),
-        decisions,
-    }
+    (shown, markdown)
 }
 
 fn pack_json(label: &str, budget: usize, est: usize, included: &[(&Memory, String)]) -> Value {
@@ -535,6 +703,25 @@ fn pack_json(label: &str, budget: usize, est: usize, included: &[(&Memory, Strin
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn documented_procedures_are_dropped_others_kept() {
+        let docs = "## Commands\n- `make check`: fmt + clippy\n- `cargo test --test anchors`";
+        let mems = vec![
+            mem("a1", Kind::Procedure, "`make check`"),
+            mem("a2", Kind::Procedure, "`cargo test --test   anchors`"),
+            mem("a3", Kind::Procedure, "`cargo bench`"),
+            mem("a4", Kind::Procedure, "`make check` and `cargo bench`"),
+            mem("a5", Kind::Decision, "`make check` is the gate"),
+            mem("a6", Kind::Procedure, "`ls`"),
+        ];
+        let kept: Vec<String> = drop_documented(mems.clone(), docs)
+            .into_iter()
+            .map(|m| m.uid[..2].to_owned())
+            .collect();
+        assert_eq!(kept, ["a3", "a4", "a5", "a6"]);
+        assert_eq!(drop_documented(mems.clone(), "").len(), mems.len());
+    }
 
     #[test]
     fn unbounded_tokens_counts_every_item_line_beyond_caps() {
@@ -746,11 +933,108 @@ mod tests {
                 "## Needs re-verify ⚠"
             ]
         );
-        assert!(p.markdown.contains("- `make check` (15×) [50000000]"));
+        assert!(
+            p.markdown
+                .contains("- Commands you run here: `make check` (15×)")
+        );
         assert!(p.markdown.ends_with("- stale pref [90000000]"));
         let only_fact = pack(&ms[..1], 4000);
         assert_eq!(only_fact.markdown.matches("## ").count(), 1);
         assert_eq!(p.json["memories"].as_array().unwrap().len(), 7);
+    }
+
+    fn with(uid: &str, kind: Kind, text: &str, confidence: f32, seen: u32) -> Memory {
+        Memory {
+            confidence,
+            seen_count: seen,
+            ..mem(uid, kind, text)
+        }
+    }
+
+    #[test]
+    fn a_richer_paraphrase_replaces_a_thin_fragment_even_if_less_confident() {
+        let ms = [
+            with(
+                "1",
+                Kind::Decision,
+                "Redaction needs `/model` switched to Opus first.",
+                0.8,
+                1,
+            ),
+            with(
+                "2",
+                Kind::Decision,
+                "Recalla redaction issues #4-#8 need an Opus review, so switch to Opus with /model before working on them.",
+                0.6,
+                1,
+            ),
+            with(
+                "3",
+                Kind::Decision,
+                "Use SQLite with FTS5 because the engine stays daemonless.",
+                0.6,
+                1,
+            ),
+        ];
+        let p = pack(&ms, 4000);
+        assert!(p.markdown.contains("[20000000]") && !p.markdown.contains("[10000000]"));
+        assert!(p.markdown.contains("[30000000]"), "unrelated memory stays");
+        let d = p.decisions.iter().find(|d| d.uid.starts_with('1')).unwrap();
+        assert_eq!(d.dropped, Some(Dropped::NearDuplicate));
+    }
+
+    #[test]
+    fn paraphrase_collapse_is_per_kind_and_ignores_short_texts() {
+        let a = with(
+            "1",
+            Kind::Decision,
+            "Keep every command a short-lived process.",
+            0.8,
+            1,
+        );
+        let b = with(
+            "2",
+            Kind::Gotcha,
+            "Keep every command a short-lived process.",
+            0.8,
+            1,
+        );
+        let short1 = with("3", Kind::Fact, "uses sqlite", 0.8, 1);
+        let short2 = with("4", Kind::Fact, "uses sqlite too", 0.8, 1);
+        let p = pack(&[a, b, short1, short2], 4000);
+        assert_eq!(p.included_uids.len(), 4);
+    }
+
+    #[test]
+    fn bare_commands_share_one_line_and_rare_ones_are_left_out() {
+        let ms = [
+            with("1", Kind::Procedure, "`make check`", 0.8, 30),
+            with("2", Kind::Procedure, "`make fmt`", 0.8, 15),
+            with("3", Kind::Procedure, "`cargo doc`", 0.8, 1),
+            with(
+                "4",
+                Kind::Procedure,
+                "Run `make e2e` after changing hooks so the installed settings are exercised.",
+                0.8,
+                1,
+            ),
+        ];
+        let p = pack(&ms, 4000);
+        assert!(
+            p.markdown
+                .contains("- Commands you run here: `make check` (30×) · `make fmt` (15×)"),
+            "{}",
+            p.markdown
+        );
+        assert!(!p.markdown.contains("cargo doc"));
+        assert!(p.markdown.contains("Run `make e2e` after changing hooks"));
+        let rare = p.decisions.iter().find(|d| d.uid.starts_with('3')).unwrap();
+        assert_eq!(rare.dropped, Some(Dropped::RareCommand));
+        // A query hit earns a rare command its place.
+        let hits: HashMap<String, f64> = [(format!("{:0<32}", "3"), 1.0)].into();
+        let p = build(&ms, 4000, "demo", &hits, NOW);
+        assert!(p.markdown.contains("`cargo doc` (1×)"));
+        assert_eq!(p.est_tokens, est_tokens(&p.markdown));
     }
 
     #[test]
@@ -907,7 +1191,11 @@ mod tests {
     fn tight_budget_marks_the_rest_over_budget_and_query_part_shows() {
         let ms = vec![
             mem("a", Kind::Fact, "alpha fact that is fairly long text here"),
-            mem("b", Kind::Fact, "beta fact that is fairly long text here"),
+            mem(
+                "b",
+                Kind::Fact,
+                "gamma database lives under the data directory path",
+            ),
         ];
         let hits: HashMap<String, f64> = [(format!("{:0<32}", "b"), 1.0)].into();
         let p = build(&ms, 45, "x", &hits, NOW);
