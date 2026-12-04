@@ -91,6 +91,7 @@ pub(crate) mod testutil {
             text: text.into(),
             ts: Some(1),
             sidechain: false,
+            agent_id: None,
         }
     }
 }

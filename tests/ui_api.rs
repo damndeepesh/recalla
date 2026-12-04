@@ -788,7 +788,33 @@ fn session_agents_returns_the_tree() {
             ev(1, None, StoredKind::UserText, "go"),
             ev(2, None, StoredKind::ToolResult, "agentId: sub1"),
             ev(3, Some("sub1"), StoredKind::ToolCall, "Read"),
-        ];
+        ]
+        .into_iter()
+        .chain((0..3).flat_map(|i| {
+            let (tid, line) = (format!("b{i}"), 10 + i * 2);
+            let call = StoredEvent {
+                tool_name: Some("Bash".into()),
+                tool_id: Some(tid.clone()),
+                ..ev(
+                    line,
+                    Some("sub1"),
+                    StoredKind::ToolCall,
+                    r#"{"command":"make"}"#,
+                )
+            };
+            let res = StoredEvent {
+                tool_id: Some(tid),
+                is_error: true,
+                ..ev(
+                    line + 1,
+                    Some("sub1"),
+                    StoredKind::ToolResult,
+                    "Exit code 2\nerror: bad",
+                )
+            };
+            [call, res]
+        }))
+        .collect::<Vec<_>>();
         let cp = Checkpoint {
             identity: "i".into(),
             tail_hash: "t".into(),
@@ -806,7 +832,7 @@ fn session_agents_returns_the_tree() {
         (a[1]["id"].as_str(), a[1]["depth"].as_u64()),
         (Some("sub1"), Some(1))
     );
-    assert_eq!(a[1]["tool_calls"], 1);
+    assert_eq!(a[1]["tool_calls"], 4, "Read + 3 Bash");
     assert_eq!(a[1]["parent"], Value::Null);
     for f in [
         "model",
@@ -818,6 +844,15 @@ fn session_agents_returns_the_tree() {
     ] {
         assert!(a[1].get(f).is_some(), "{f}");
     }
+    assert_eq!(a[0]["findings"], json!([]));
+    let f = a[1]["findings"].as_array().unwrap();
+    assert_eq!(f.len(), 1, "{d}");
+    assert_eq!(f[0]["kind"], "repeated_failure");
+    assert_eq!(
+        (f[0]["count"].as_u64(), f[0]["first_line"].as_u64()),
+        (Some(3), Some(10))
+    );
+    assert!(f[0]["sample"].is_string() && f[0].get("agent").is_none());
     assert_eq!(d["injections"], json!([]));
     assert_eq!(api.err("/api/sessions/claude-code/nope/agents").0, 404);
     assert_eq!(api.get(&format!("{base}?x=1")).status, 200);

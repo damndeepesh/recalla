@@ -45,6 +45,8 @@ impl FindingKind {
 pub struct Finding {
     pub kind: FindingKind,
     pub session_id: String,
+    /// Subagent that hit it; `None` is the main agent.
+    pub agent_id: Option<String>,
     pub harness: String,
     pub project: Option<String>,
     /// Failed attempts (edits for churn).
@@ -65,7 +67,7 @@ impl Finding {
     /// JSON for `--json` and the UI.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "kind": self.kind.as_str(),
             "session_id": self.session_id,
             "harness": self.harness,
@@ -77,7 +79,11 @@ impl Finding {
             "last_line": self.last_line,
             "source": self.source_path,
             "resolved": self.resolved,
-        })
+        });
+        if let Some(a) = &self.agent_id {
+            v["agent"] = json!(a);
+        }
+        v
     }
 }
 

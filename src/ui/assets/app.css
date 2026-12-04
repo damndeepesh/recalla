@@ -1,9 +1,8 @@
 /* Recalla dashboard.
    Type: Bricolage Grotesque (display, numerals), Geist (UI), Geist Mono (code).
-   All three are Google Fonts families (OFL-1.1), self-hosted as Latin subsets:
-   no request ever leaves 127.0.0.1. Licences sit next to the files in fonts/.
-   Order: fonts, tokens, base, shell, components, charts, views.
-   Colours are light-dark() tokens; data-theme on <html> forces a scheme. */
+   Google Fonts families (OFL-1.1), self-hosted Latin subsets: no request
+   leaves 127.0.0.1. Licences sit next to the files in fonts/.
+   Colours: light-dark() tokens; data-theme on <html> forces one. */
 
 @font-face {
   font-family: "Bricolage Grotesque";
@@ -2670,9 +2669,6 @@ dialog::backdrop {
 }
 .inj-marker summary {
   cursor: pointer;
-}
-.inj-marker details[open] > summary {
-  margin-bottom: var(--sp-2);
 }
 .agent-node.has-errors {
   border-left-color: var(--err);

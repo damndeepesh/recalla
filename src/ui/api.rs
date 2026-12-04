@@ -376,13 +376,18 @@ fn session_detail(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
 }
 
 /// The session's agent tree, depth-first (the main agent has a null `id`), and
-/// the context packs it received with their memories (`used` is true or null).
+/// its diagnose findings, and the context packs it received with their memories (`used` is true or null).
 fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
     let (harness, id) = (path_param(p, "harness")?, path_param(p, "session_id")?);
     let store = read_store(ctx)?;
     store
         .ui_session_detail(harness, id)?
         .ok_or(ApiError::NotFound)?;
+    let opts = diagnose::Options {
+        session: Some(id.to_owned()),
+        ..diagnose::Options::default()
+    };
+    let findings = diagnose::run(&store, &opts, 0)?;
     let agents: Vec<Value> = store
         .agent_tree(id)?
         .iter()
@@ -403,6 +408,11 @@ fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
                 "first_ts": t.first_ts,
                 "last_ts": t.last_ts,
                 "duration_ms": t.first_ts.zip(t.last_ts).map(|(a, b)| b - a),
+                "findings": findings
+                    .iter()
+                    .filter(|f| f.harness == harness && f.agent_id == t.agent_id)
+                    .map(finding_json)
+                    .collect::<Vec<_>>(),
             })
         })
         .collect();

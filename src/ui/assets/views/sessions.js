@@ -408,6 +408,9 @@ function agentRow(a) {
     { class: `agent-node${a.errors ? " has-errors" : ""}`, css: { "padding-left": `calc(${a.depth} * var(--sp-4))` } },
     h("div", { class: "cluster" }, h("strong", null, name), a.model ? h("span", { class: "muted small" }, a.model) : null),
     h("div", { class: "muted small num" }, bits.join(" · ")),
+    a.findings.length
+      ? h("details", { class: "inj-marker" }, h("summary", null, `\u26A0 ${plural(a.findings.length, "issue", "issues")}`), h("ul", { class: "side-list" }, a.findings.map(findingItem)))
+      : null,
   );
 }
 

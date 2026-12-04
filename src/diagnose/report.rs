@@ -86,6 +86,7 @@ mod tests {
         Finding {
             kind: FindingKind::RepeatedFailure,
             session_id: "0123456789abcdef".into(),
+            agent_id: None,
             harness: "claude-code".into(),
             project: Some("/work/app".into()),
             count: 4,

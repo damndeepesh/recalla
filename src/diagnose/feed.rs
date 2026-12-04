@@ -132,6 +132,7 @@ mod tests {
         Finding {
             kind: FindingKind::RepeatedFailure,
             session_id: session.into(),
+            agent_id: None,
             harness: "claude-code".into(),
             project: Some("/tmp/nonexistent-recalla-proj".into()),
             count: 3,
