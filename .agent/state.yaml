@@ -1,7 +1,7 @@
 updated: 2026-12-03
 milestone: v0.4 (dev)
 branch: feature/team-sync
-task: "team-sync: owner said go 2026-12-04, decision = shared memories enter packs automatically, labelled, archivable. Step 1 done (schema v10 shared_at, share/unshare); next step 2 portable project id"
+task: "team-sync: owner said go 2026-12-04, decision = shared memories enter packs automatically, labelled, archivable. Steps 1-2 done (shared_at + share/unshare; src/team.rs portable id); next step 3 team file export/import"
 plan: .agent/plans/team-sync.md
 status: in_progress
 done:

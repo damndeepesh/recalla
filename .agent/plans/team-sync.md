@@ -23,7 +23,7 @@ Share chosen memories between teammates through a plain git repo they already ha
 ## Steps
 
 - [x] 1 Schema v10 `shared_at`, `Store::set_shared`, `share`/`unshare` commands + tests
-- [ ] 2 Portable project id (git remote) + import mapping + tests
+- [x] 2 Portable project id (git remote) + import mapping + tests
 - [ ] 3 Team file export (strip, author, `origin: team`) + validate/import (reuse `mirror::rebuild` parse)
 - [ ] 4 `sync` via git (injected runner like `init_cmd`; tests with local bare repo)
 - [ ] 5 `why` shows team provenance; doctor line; UI badge
