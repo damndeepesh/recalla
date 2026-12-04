@@ -773,6 +773,56 @@ fn memory_detail_resolves_prefixes_and_reports_ambiguity() {
 }
 
 #[test]
+fn session_agents_returns_the_tree() {
+    let (api, _, _) = Api::start();
+    {
+        let mut store = api.env.store();
+        let id = store.upsert_source("claude-code", "/s/tree.jsonl").unwrap();
+        let ev = |line, agent: Option<&str>, kind, text: &str| StoredEvent {
+            session_id: "tree-session".into(),
+            agent_id: agent.map(str::to_owned),
+            model: Some("m-x".into()),
+            ..event(line, kind, text)
+        };
+        let events = [
+            ev(1, None, StoredKind::UserText, "go"),
+            ev(2, None, StoredKind::ToolResult, "agentId: sub1"),
+            ev(3, Some("sub1"), StoredKind::ToolCall, "Read"),
+        ];
+        let cp = Checkpoint {
+            identity: "i".into(),
+            tail_hash: "t".into(),
+            size: 10,
+            next_offset: 10,
+        };
+        store.ingest_batch(id, &events, &cp, None, false).unwrap();
+    }
+    let base = "/api/sessions/claude-code/tree-session/agents";
+    let d = api.ok(base);
+    let a = d["agents"].as_array().unwrap();
+    assert_eq!(a.len(), 2, "{d}");
+    assert!(a[0]["id"].is_null() && a[0]["depth"] == 0);
+    assert_eq!(
+        (a[1]["id"].as_str(), a[1]["depth"].as_u64()),
+        (Some("sub1"), Some(1))
+    );
+    assert_eq!(a[1]["tool_calls"], 1);
+    assert_eq!(a[1]["parent"], Value::Null);
+    for f in [
+        "model",
+        "events",
+        "errors",
+        "input_tokens",
+        "duration_ms",
+        "first_ts",
+    ] {
+        assert!(a[1].get(f).is_some(), "{f}");
+    }
+    assert_eq!(api.err("/api/sessions/claude-code/nope/agents").0, 404);
+    assert_eq!(api.get(&format!("{base}?x=1")).status, 200);
+}
+
+#[test]
 fn injection_harness_is_derived_from_session_events_when_unambiguous() {
     let (api, _, _) = Api::start();
     {

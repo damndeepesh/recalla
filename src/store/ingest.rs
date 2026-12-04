@@ -136,6 +136,25 @@ pub struct AgentTrace {
     pub last_ts: Option<i64>,
 }
 
+/// One agent of a session's tree, listed depth-first (parents before their
+/// children). `parent` is `None` for the main agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentNode {
+    pub trace: AgentTrace,
+    pub parent: Option<String>,
+    pub depth: u32,
+    pub model: Option<String>,
+}
+
+/// The id a Task/Agent tool result announces as `agentId: <id>`.
+fn announced_agent(text: &str) -> Option<&str> {
+    let rest = text.split_once("agentId:")?.1.trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
 /// Offsets and counts are `u64` in Rust and `INTEGER` (i64) in SQLite.
 fn int(v: u64) -> rusqlite::Result<i64> {
     i64::try_from(v).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
@@ -409,6 +428,101 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// The agent tree of one session: the main agent first, then each
+    /// sub-agent under the agent whose Task/Agent tool result announced it
+    /// (`agentId: <id>` in the result text). A sub-agent with no such result
+    /// hangs flat under the main agent. Empty for an unknown session.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn agent_tree(&self, session_id: &str) -> Result<Vec<AgentNode>, StoreError> {
+        let traces = self.agent_traces(Some(session_id))?;
+        let ids: std::collections::HashSet<&str> = traces
+            .iter()
+            .filter_map(|t| t.agent_id.as_deref())
+            .collect();
+        let mut parent_of: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        let mut results = self.conn.prepare_cached(
+            "SELECT agent_id, substr(text, instr(text, 'agentId:'), 120) FROM events
+             WHERE session_id = ?1 AND kind = 'tool_result' AND instr(text, 'agentId:') > 0
+             ORDER BY id",
+        )?;
+        for row in results.query_map([session_id], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (owner, text) = row?;
+            if let Some(child) = announced_agent(&text)
+                && ids.contains(child)
+                && owner.as_deref() != Some(child)
+            {
+                parent_of.entry(child.to_owned()).or_insert(owner);
+            }
+        }
+        let mut models: std::collections::HashMap<Option<String>, String> =
+            std::collections::HashMap::new();
+        let mut m = self.conn.prepare_cached(
+            "SELECT agent_id, model FROM events
+             WHERE session_id = ?1 AND model IS NOT NULL ORDER BY id",
+        )?;
+        for row in m.query_map([session_id], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (agent, model) = row?;
+            models.insert(agent, model);
+        }
+        // Depth-first from the main agent; anything unreachable (a parent
+        // cycle) is attached flat so no agent is dropped.
+        let mut out: Vec<AgentNode> = Vec::with_capacity(traces.len());
+        let mut placed = std::collections::HashSet::new();
+        let mut stack: Vec<(usize, Option<String>, u32)> = Vec::new();
+        let main = traces.iter().position(|t| t.agent_id.is_none());
+        let flat_parent = |t: &AgentTrace| {
+            t.agent_id
+                .as_ref()
+                .and_then(|a| parent_of.get(a))
+                .cloned()
+                .flatten()
+        };
+        let mut order: Vec<usize> = main.into_iter().collect();
+        order.extend((0..traces.len()).filter(|i| Some(*i) != main));
+        for root in order {
+            if placed.contains(&root) {
+                continue;
+            }
+            // Not reached from the main agent: flat under it.
+            let depth = u32::from(main.is_some() && main != Some(root));
+            stack.push((root, None, depth));
+            while let Some((i, parent, depth)) = stack.pop() {
+                if !placed.insert(i) {
+                    continue;
+                }
+                let t = &traces[i];
+                out.push(AgentNode {
+                    model: models.get(&t.agent_id).cloned(),
+                    trace: t.clone(),
+                    parent,
+                    depth,
+                });
+                let me = t.agent_id.clone();
+                let mut kids: Vec<usize> = (0..traces.len())
+                    .filter(|&j| !placed.contains(&j) && traces[j].agent_id.is_some())
+                    .filter(|&j| {
+                        let p = flat_parent(&traces[j]);
+                        match (&me, p) {
+                            (None, None) => true,
+                            (_, Some(p)) => Some(&p) == me.as_ref(),
+                            (Some(_), None) => false,
+                        }
+                    })
+                    .collect();
+                kids.reverse();
+                for j in kids {
+                    stack.push((j, me.clone(), depth + 1));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Total stored events.
     ///
     /// # Errors
@@ -645,5 +759,54 @@ mod tests {
         assert_eq!((sub.events, sub.tool_calls, sub.errors), (3, 1, 1));
         assert_eq!(sub.input_tokens, Some(4));
         assert!(s.agent_traces(Some("nope")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn agent_tree_nests_by_announcing_tool_result() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.upsert_source("claude-code", "/a").unwrap();
+        let mut res = traced(2, None, None);
+        res.kind = StoredKind::ToolResult;
+        res.text = "done\nagentId: ag1 (for resuming)".into();
+        let mut res2 = traced(4, Some("ag1"), None);
+        res2.kind = StoredKind::ToolResult;
+        res2.text = "agentId: ag2".into();
+        let mut err = traced(6, Some("ag3"), None);
+        err.kind = StoredKind::ToolResult;
+        err.is_error = true;
+        let evs = [
+            traced(1, None, Some(10)),
+            res,
+            traced(3, Some("ag1"), Some(4)),
+            res2,
+            traced(5, Some("ag2"), Some(6)),
+            err,
+        ];
+        s.ingest_batch(id, &evs, &cp(10), None, false).unwrap();
+        let t = s.agent_tree("s1").unwrap();
+        let got: Vec<_> = t
+            .iter()
+            .map(|n| (n.trace.agent_id.as_deref(), n.parent.as_deref(), n.depth))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (None, None, 0),
+                (Some("ag1"), None, 1),
+                (Some("ag2"), Some("ag1"), 2),
+                (Some("ag3"), None, 1),
+            ]
+        );
+        assert_eq!(t[0].model.as_deref(), Some("m1"));
+        assert_eq!(t[3].trace.errors, 1);
+        assert_eq!(t[2].trace.input_tokens, Some(6));
+        assert!(s.agent_tree("nope").unwrap().is_empty());
+    }
+
+    #[test]
+    fn announced_agent_parses_the_id() {
+        assert_eq!(announced_agent("x agentId: a1_b-2 (y)"), Some("a1_b-2"));
+        assert_eq!(announced_agent("agentId:"), None);
+        assert_eq!(announced_agent("none"), None);
     }
 }

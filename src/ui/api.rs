@@ -48,6 +48,10 @@ pub fn routes() -> Vec<Route> {
             "/api/sessions/{harness}/{session_id}/events",
             session_events,
         ),
+        get(
+            "/api/sessions/{harness}/{session_id}/agents",
+            session_agents,
+        ),
         get("/api/events/{id}/text", event_text),
         get("/api/memories", memories),
         get("/api/memories/{uid}", memory_detail),
@@ -369,6 +373,39 @@ fn session_detail(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
             .map(finding_json)
             .collect::<Vec<_>>(),
     }))
+}
+
+/// The session's agent tree, depth-first; the main agent has a null `id`.
+fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
+    let (harness, id) = (path_param(p, "harness")?, path_param(p, "session_id")?);
+    let store = read_store(ctx)?;
+    store
+        .ui_session_detail(harness, id)?
+        .ok_or(ApiError::NotFound)?;
+    let agents: Vec<Value> = store
+        .agent_tree(id)?
+        .iter()
+        .map(|n| {
+            let t = &n.trace;
+            json!({
+                "id": t.agent_id.as_deref().map(sanitize),
+                "parent": n.parent.as_deref().map(sanitize),
+                "depth": n.depth,
+                "model": n.model.as_deref().map(sanitize),
+                "events": t.events,
+                "tool_calls": t.tool_calls,
+                "errors": t.errors,
+                "input_tokens": t.input_tokens,
+                "output_tokens": t.output_tokens,
+                "cache_read_tokens": t.cache_read_tokens,
+                "cache_creation_tokens": t.cache_creation_tokens,
+                "first_ts": t.first_ts,
+                "last_ts": t.last_ts,
+                "duration_ms": t.first_ts.zip(t.last_ts).map(|(a, b)| b - a),
+            })
+        })
+        .collect();
+    ok(&json!({ "agents": agents }))
 }
 
 /// A diagnose finding for the dashboard; log-derived text is sanitized.

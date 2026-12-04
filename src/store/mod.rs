@@ -31,7 +31,7 @@ pub(crate) mod tests_support {
     pub(crate) use super::foreign::tests::fixture_db as opencode_fixture;
 }
 pub use ingest::{
-    AgentTrace, Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind, TokenUsage,
+    AgentNode, AgentTrace, Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind, TokenUsage,
 };
 pub use mirror::FullMemory;
 pub use pack::{InjectionStats, NewInjection, ProjectInjections, Via};

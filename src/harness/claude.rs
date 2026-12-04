@@ -4,6 +4,7 @@
 //! are counted in [`ParseStats`], never fatal. Only user/assistant/summary
 //! records carry conversation; everything else is telemetry and is dropped.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read};
@@ -145,6 +146,7 @@ pub fn parse_bytes(
         .unwrap_or_default();
     let (mut events, mut stats) = (Vec::new(), ParseStats::default());
     let (mut consumed, mut line_no) = (0usize, base_line);
+    let mut counted = HashSet::new();
     while consumed < bytes.len() {
         let rest = &bytes[consumed..];
         let Some(end) = rest.iter().position(|&b| b == b'\n') else {
@@ -162,7 +164,9 @@ pub fn parse_bytes(
         };
         consumed += line.len();
         match decode_line(line) {
-            Line::Record(record) => handle_record(&record, &at, &mut events, &mut stats),
+            Line::Record(record) => {
+                handle_record(&record, &at, &mut events, &mut stats, &mut counted);
+            }
             Line::Blank => {}
             Line::Malformed => stats.malformed_lines += 1,
         }
@@ -201,7 +205,16 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key)?.as_str()
 }
 
-fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats: &mut ParseStats) {
+/// Claude Code writes one record per content block of a message and repeats
+/// the message's `usage` on each, so usage is attached once per `message.id`
+/// (`counted` holds the ids whose usage was already taken in this parse).
+fn handle_record(
+    rec: &Value,
+    at: &Position<'_>,
+    events: &mut Vec<Event>,
+    stats: &mut ParseStats,
+    counted: &mut HashSet<String>,
+) {
     let rtype = str_of(rec, "type").unwrap_or("(none)");
     let is_summary = rtype == "summary" || rec.get("isCompactSummary") == Some(&Value::Bool(true));
     let is_conversation = matches!(rtype, "user" | "assistant");
@@ -215,6 +228,7 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
     }
     let owned = |k: &str| str_of(rec, k).map(str::to_owned);
     let message = rec.get("message");
+    let message_id = message.and_then(|m| str_of(m, "id"));
     let template = Event {
         harness: HARNESS_NAME,
         session_id: owned("sessionId").unwrap_or_else(|| at.fallback_session.to_owned()),
@@ -237,8 +251,10 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
         usage: message
             .and_then(|m| m.get("usage"))
             .filter(|_| rtype == "assistant")
+            .filter(|_| message_id.is_none_or(|id| !counted.contains(id)))
             .and_then(usage_of),
     };
+    let had_usage = template.usage.is_some();
     let mut sink = Sink {
         template,
         events,
@@ -255,6 +271,13 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
         sink.push(EventKind::Summary, text.as_deref().unwrap_or_default());
     } else if let Some(content) = content {
         push_content(&mut sink, content, rtype == "user");
+    }
+    // Only a record that emitted an event consumed the usage.
+    if let Some(id) = message_id
+        && had_usage
+        && sink.template.usage.is_none()
+    {
+        counted.insert(id.to_owned());
     }
 }
 
@@ -446,6 +469,27 @@ mod tests {
             [(result("t1"), ""), (result("t2"), ""), (result("t3"), "")]
         );
         assert_eq!(stats.events, 3);
+    }
+
+    #[test]
+    fn usage_repeated_across_records_of_one_message_counts_once() {
+        let rec = |uuid: &str, mid: &str, block: &str| {
+            format!(
+                "{{\"type\":\"assistant\",\"uuid\":\"{uuid}\",\"message\":{{\"id\":\"{mid}\",\"usage\":{{\"input_tokens\":10,\"output_tokens\":5}},\"content\":[{block}]}}}}\n"
+            )
+        };
+        let text = r#"{"type":"text","text":"hi"}"#;
+        let call = r#"{"type":"tool_use","id":"t1","name":"Read","input":{}}"#;
+        let body = [
+            rec("a", "m1", text),
+            rec("b", "m1", call),
+            rec("c", "m2", text),
+        ]
+        .concat();
+        let (events, _, _) = parse_bytes(body.as_bytes(), 0, 0, Path::new("/s.jsonl"));
+        let sum: u64 = events.iter().filter_map(|e| e.usage?.input).sum();
+        assert_eq!((events.len(), sum), (3, 20));
+        assert!(events[1].usage.is_none());
     }
 
     #[test]
