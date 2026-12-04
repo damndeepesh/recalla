@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Event, EventKind, Harness, ParseStats, SessionFile, count_newlines, is_jsonl, real_entries,
+    Event, EventKind, Harness, ParseStats, SessionFile, TokenUsage, count_newlines, is_jsonl,
+    real_entries,
 };
 use crate::store::{self, OpencodePart, OpencodeSession};
 
@@ -189,11 +190,75 @@ fn part_lines(s: &OpencodeSession, p: &OpencodePart) -> Vec<Value> {
     }
 }
 
+/// Adds `model` (every line of an assistant message) and `usage` (the first
+/// line only, so per-event sums never double count) to the export lines.
+fn annotate(lines: &mut [Value], p: &OpencodePart, first_of_message: bool) {
+    if p.role != "assistant" {
+        return;
+    }
+    let Ok(m) = serde_json::from_str::<Value>(&p.message) else {
+        return;
+    };
+    let model = m
+        .get("modelID")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let usage = usage_json(m.get("tokens"));
+    for (i, line) in lines.iter_mut().enumerate() {
+        let Some(o) = line.as_object_mut() else {
+            continue;
+        };
+        if let Some(model) = model {
+            o.insert("model".into(), json!(model));
+        }
+        if i == 0 && first_of_message {
+            if let Some(u) = &usage {
+                o.insert("usage".into(), u.clone());
+            }
+        }
+    }
+}
+
+/// opencode `tokens` as `{input, output, cache_read, cache_creation}`; absent
+/// fields are omitted so they stay NULL. `reasoning` tokens are billed as
+/// output but reported separately, so they are added into `output` (there is
+/// no separate column). `None` when there are no counts at all.
+fn usage_json(tokens: Option<&Value>) -> Option<Value> {
+    let t = tokens?;
+    let n = |v: Option<&Value>| v.and_then(Value::as_u64);
+    let cache = t.get("cache");
+    let output = match (n(t.get("output")), n(t.get("reasoning"))) {
+        (None, None) => None,
+        (o, r) => Some(o.unwrap_or(0).saturating_add(r.unwrap_or(0))),
+    };
+    let mut u = Map::new();
+    for (k, v) in [
+        ("input", n(t.get("input"))),
+        ("output", output),
+        ("cache_read", n(cache.and_then(|c| c.get("read")))),
+        ("cache_creation", n(cache.and_then(|c| c.get("write")))),
+    ] {
+        if let Some(v) = v {
+            u.insert(k.into(), json!(v));
+        }
+    }
+    (!u.is_empty()).then(|| Value::Object(u))
+}
+
 fn session_body(s: &OpencodeSession) -> String {
     let mut out = String::new();
-    for line in s.parts.iter().flat_map(|p| part_lines(s, p)) {
-        out.push_str(&line.to_string());
-        out.push('\n');
+    let mut seen = std::collections::HashSet::new();
+    for p in &s.parts {
+        let mut lines = part_lines(s, p);
+        if lines.is_empty() {
+            continue;
+        }
+        let first = seen.insert(p.message_id.as_str());
+        annotate(&mut lines, p, first);
+        for line in lines {
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
     }
     out
 }
@@ -299,6 +364,17 @@ fn parse_bytes(
     (events, stats, consumed as u64)
 }
 
+fn usage_from_export(u: &Value) -> Option<TokenUsage> {
+    let n = |k: &str| u.get(k).and_then(Value::as_u64);
+    let usage = TokenUsage {
+        input: n("input"),
+        output: n("output"),
+        cache_read: n("cache_read"),
+        cache_creation: n("cache_creation"),
+    };
+    (usage != TokenUsage::default()).then_some(usage)
+}
+
 fn event_from(v: &Value, path: &Path, line: u64, byte_offset: u64) -> Option<Event> {
     let s = |k: &str| v.get(k).and_then(Value::as_str);
     let text = s("text").unwrap_or_default().to_owned();
@@ -330,8 +406,10 @@ fn event_from(v: &Value, path: &Path, line: u64, byte_offset: u64) -> Option<Eve
         kind,
         text,
         agent_id: None,
-        model: None,
-        usage: None,
+        model: s("model").map(str::to_owned),
+        usage: v.get("usage").and_then(usage_from_export),
+        // The export already carries usage on one line per message.
+        msg_id: None,
     })
 }
 
@@ -384,6 +462,48 @@ mod tests {
     }
 
     #[test]
+    fn usage_and_model_land_on_the_first_event_of_the_assistant_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(DB_FILE);
+        opencode_fixture(&db);
+        let out = dir.path().join("out");
+        export(&db, &out).unwrap();
+        let path = out.join("ses_1.jsonl");
+        let bytes = fs::read(&path).unwrap();
+        let (events, _, _) = parse_bytes(&bytes, 0, 0, &path);
+        let msg2: Vec<_> = events
+            .iter()
+            .filter(|e| e.message_uuid.as_deref() == Some("msg_2"))
+            .collect();
+        assert!(msg2.len() > 1);
+        assert!(msg2.iter().all(|e| e.model.as_deref() == Some("m-test")));
+        // reasoning (3) is folded into output (4).
+        assert_eq!(
+            msg2[0].usage,
+            Some(TokenUsage {
+                input: Some(10),
+                output: Some(7),
+                cache_read: Some(30),
+                cache_creation: Some(2),
+            })
+        );
+        assert!(msg2[1..].iter().all(|e| e.usage.is_none()));
+        let user = events
+            .iter()
+            .find(|e| e.kind == EventKind::UserText)
+            .unwrap();
+        assert!(user.usage.is_none() && user.model.is_none());
+    }
+
+    #[test]
+    fn missing_token_fields_stay_none() {
+        assert_eq!(usage_json(None), None);
+        assert_eq!(usage_json(Some(&json!({}))), None);
+        let u = usage_json(Some(&json!({"input": 5}))).unwrap();
+        assert_eq!(usage_from_export(&u).unwrap().output, None);
+    }
+
+    #[test]
     fn export_is_idempotent_and_appends() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join(DB_FILE);
@@ -413,7 +533,7 @@ mod tests {
             parts: vec![],
         };
         let p = OpencodePart {
-            message_id: "m".into(), role: "assistant".into(), time_ms: 1,
+            message_id: "m".into(), role: "assistant".into(), message: String::new(), time_ms: 1,
             data: r#"{"type":"tool","tool":"grep","callID":"c","state":{"status":"running","input":{"pattern":"x"}}}"#.into(),
         };
         let lines = part_lines(&s, &p);

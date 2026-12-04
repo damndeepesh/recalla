@@ -76,7 +76,10 @@ impl<'a> NewInjection<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     Cli,
+    /// Legacy: rows written before session-start and file-recall were split.
     Hook,
+    SessionStart,
+    FileRecall,
     Mcp,
 }
 
@@ -86,6 +89,8 @@ impl Via {
         match self {
             Self::Cli => "cli",
             Self::Hook => "hook",
+            Self::SessionStart => "session-start",
+            Self::FileRecall => "file-recall",
             Self::Mcp => "mcp",
         }
     }
@@ -570,6 +575,7 @@ mod tests {
             agent_id: None,
             model: None,
             usage: None,
+            msg_id: None,
         }
     }
 

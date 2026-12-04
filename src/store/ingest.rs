@@ -108,6 +108,8 @@ pub struct StoredEvent {
     pub agent_id: Option<String>,
     pub model: Option<String>,
     pub usage: Option<TokenUsage>,
+    /// Provider message id; usage is kept on one event per `(session, msg_id)`.
+    pub msg_id: Option<String>,
 }
 
 /// Token usage of one message; each field is `None` when the log omits it.
@@ -146,13 +148,16 @@ pub struct AgentNode {
     pub model: Option<String>,
 }
 
-/// The id a Task/Agent tool result announces as `agentId: <id>`.
-fn announced_agent(text: &str) -> Option<&str> {
-    let rest = text.split_once("agentId:")?.1.trim_start();
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-        .unwrap_or(rest.len());
-    (end > 0).then(|| &rest[..end])
+/// Every id a tool result announces as `agentId: <id>`. A result may quote
+/// the marker elsewhere (a file read, say), so callers pick the known one.
+fn announced_agents(text: &str) -> impl Iterator<Item = &str> {
+    text.split("agentId:").skip(1).filter_map(|rest| {
+        let rest = rest.trim_start();
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or(rest.len());
+        (end > 0).then(|| &rest[..end])
+    })
 }
 
 /// Offsets and counts are `u64` in Rust and `INTEGER` (i64) in SQLite.
@@ -296,9 +301,9 @@ impl Store {
                 "INSERT OR IGNORE INTO events (source_id, harness, session_id, message_uuid,
                      parent_uuid, line, seq, byte_offset, ts, cwd, git_branch, sidechain, kind,
                      tool_name, tool_id, is_error, text, agent_id, model, input_tokens,
-                     output_tokens, cache_read_tokens, cache_creation_tokens)
+                     output_tokens, cache_read_tokens, cache_creation_tokens, msg_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             )?;
             // A replayed event keeps its row but fills trace columns it lacks
             // (backfill of events ingested before v11); never overwrites.
@@ -308,13 +313,29 @@ impl Store {
                      input_tokens = COALESCE(input_tokens, ?6),
                      output_tokens = COALESCE(output_tokens, ?7),
                      cache_read_tokens = COALESCE(cache_read_tokens, ?8),
-                     cache_creation_tokens = COALESCE(cache_creation_tokens, ?9)
+                     cache_creation_tokens = COALESCE(cache_creation_tokens, ?9),
+                     msg_id = COALESCE(msg_id, ?10)
                  WHERE source_id = ?1 AND line = ?2 AND seq = ?3
                    AND (?4 IS NOT NULL OR ?5 IS NOT NULL OR ?6 IS NOT NULL OR ?7 IS NOT NULL
-                        OR ?8 IS NOT NULL OR ?9 IS NOT NULL)",
+                        OR ?8 IS NOT NULL OR ?9 IS NOT NULL OR ?10 IS NOT NULL)",
+            )?;
+            // Usage already stored on ANOTHER event of the same message.
+            let mut taken = tx.prepare_cached(
+                "SELECT 1 FROM events
+                 WHERE session_id = ?1 AND msg_id = ?2
+                   AND NOT (source_id = ?3 AND line = ?4 AND seq = ?5)
+                   AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL
+                        OR cache_read_tokens IS NOT NULL OR cache_creation_tokens IS NOT NULL)
+                 LIMIT 1",
             )?;
             for e in events {
-                let u = e.usage.unwrap_or_default();
+                let mut usage = e.usage;
+                if let (Some(_), Some(m)) = (usage, &e.msg_id)
+                    && taken.exists(params![e.session_id, m, source_id, int(e.line)?, e.seq])?
+                {
+                    usage = None;
+                }
+                let u = usage.unwrap_or_default();
                 let tok = |v: Option<u64>| v.map(int).transpose();
                 let (input, output) = (tok(u.input)?, tok(u.output)?);
                 let (cache_read, cache_creation) = (tok(u.cache_read)?, tok(u.cache_creation)?);
@@ -342,6 +363,7 @@ impl Store {
                     output,
                     cache_read,
                     cache_creation,
+                    e.msg_id,
                 ])?;
                 if inserted == 0 {
                     fill.execute(params![
@@ -354,6 +376,7 @@ impl Store {
                         output,
                         cache_read,
                         cache_creation,
+                        e.msg_id,
                     ])?;
                 }
                 added += inserted as u64;
@@ -444,7 +467,7 @@ impl Store {
         let mut parent_of: std::collections::HashMap<String, Option<String>> =
             std::collections::HashMap::new();
         let mut results = self.conn.prepare_cached(
-            "SELECT agent_id, substr(text, instr(text, 'agentId:'), 120) FROM events
+            "SELECT agent_id, text FROM events
              WHERE session_id = ?1 AND kind = 'tool_result' AND instr(text, 'agentId:') > 0
              ORDER BY id",
         )?;
@@ -452,9 +475,8 @@ impl Store {
             Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })? {
             let (owner, text) = row?;
-            if let Some(child) = announced_agent(&text)
-                && ids.contains(child)
-                && owner.as_deref() != Some(child)
+            if let Some(child) =
+                announced_agents(&text).find(|c| ids.contains(c) && owner.as_deref() != Some(*c))
             {
                 parent_of.entry(child.to_owned()).or_insert(owner);
             }
@@ -599,6 +621,7 @@ mod tests {
             agent_id: None,
             model: None,
             usage: None,
+            msg_id: None,
         }
     }
 
@@ -730,6 +753,36 @@ mod tests {
         assert_eq!(t[1].output_tokens, Some(10));
     }
 
+    fn with_msg(line: u64, msg: &str, input: u64) -> StoredEvent {
+        StoredEvent {
+            msg_id: Some(msg.into()),
+            ..traced(line, None, Some(input))
+        }
+    }
+
+    #[test]
+    fn usage_counts_once_per_message_across_batches_and_replays() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.upsert_source("claude-code", "/a").unwrap();
+        s.ingest_batch(id, &[with_msg(1, "m1", 10)], &cp(5), None, false)
+            .unwrap();
+        // Same message id repeated in a later batch (and a fresh one).
+        let second = [with_msg(2, "m1", 10), with_msg(3, "m2", 3)];
+        s.ingest_batch(id, &second, &cp(10), None, false).unwrap();
+        let sum = |s: &Store| s.agent_traces(None).unwrap()[0].input_tokens;
+        assert_eq!(sum(&s), Some(13));
+        // Backfill rerun of everything is idempotent.
+        let all = [
+            with_msg(1, "m1", 10),
+            with_msg(2, "m1", 10),
+            with_msg(3, "m2", 3),
+        ];
+        s.ingest_batch(id, &all, &cp(10), None, false).unwrap();
+        s.ingest_batch(id, &all, &cp(10), None, false).unwrap();
+        assert_eq!(sum(&s), Some(13));
+        assert_eq!(s.event_count().unwrap(), 3);
+    }
+
     #[test]
     fn agent_traces_aggregate_per_agent() {
         let mut s = Store::open_in_memory().unwrap();
@@ -804,9 +857,32 @@ mod tests {
     }
 
     #[test]
+    fn quoted_marker_does_not_hide_the_real_announcement() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.upsert_source("claude-code", "/a").unwrap();
+        let mut res = traced(2, Some("ag1"), None);
+        res.kind = StoredKind::ToolResult;
+        res.text = "src says agentId: <id>\nagentId: ag2 (resume)".into();
+        let evs = [
+            traced(1, None, None),
+            traced(3, Some("ag1"), None),
+            res,
+            traced(4, Some("ag2"), None),
+        ];
+        s.ingest_batch(id, &evs, &cp(10), None, false).unwrap();
+        let t = s.agent_tree("s1").unwrap();
+        let got: Vec<_> = t
+            .iter()
+            .map(|n| (n.trace.agent_id.as_deref(), n.parent.as_deref(), n.depth))
+            .collect();
+        assert_eq!(got[2], (Some("ag2"), Some("ag1"), 2));
+    }
+
+    #[test]
     fn announced_agent_parses_the_id() {
-        assert_eq!(announced_agent("x agentId: a1_b-2 (y)"), Some("a1_b-2"));
-        assert_eq!(announced_agent("agentId:"), None);
-        assert_eq!(announced_agent("none"), None);
+        let ids = |t| announced_agents(t).collect::<Vec<_>>();
+        assert_eq!(ids("x agentId: a1_b-2 (y)"), ["a1_b-2"]);
+        assert_eq!(ids("agentId: <id> and agentId: real9"), ["real9"]);
+        assert!(ids("agentId:").is_empty() && ids("none").is_empty());
     }
 }

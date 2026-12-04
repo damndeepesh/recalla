@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    Event, EventKind, Harness, ParseStats, SessionFile, Sink, bump, count_newlines, is_jsonl,
-    parse_rfc3339_ms, real_entries, strip_spans,
+    Event, EventKind, Harness, ParseStats, SessionFile, Sink, TokenUsage, bump, count_newlines,
+    is_jsonl, parse_rfc3339_ms, real_entries, strip_spans,
 };
 
 const HARNESS_NAME: &str = "codex";
@@ -131,10 +131,7 @@ pub fn parse_bytes(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut meta = State {
-        session: None,
-        cwd: None,
-    };
+    let mut meta = State::default();
     if base_offset > 0 {
         // Best effort: a missing/short file just leaves the meta empty.
         let _ = seed_state(path, base_offset, &mut meta);
@@ -195,10 +192,18 @@ struct Position<'a> {
     byte_offset: u64,
 }
 
-/// What earlier records established: the session id and the running cwd.
+/// What earlier records established: the session id, the running cwd and
+/// model, and the token-usage bookkeeping (see [`attach_usage`]).
+#[derive(Default)]
 struct State {
     session: Option<String>,
     cwd: Option<String>,
+    /// Model of the current turn (`turn_context`), `None` until one is seen.
+    model: Option<String>,
+    /// Last `last_token_usage` seen, to drop repeated identical updates.
+    last_usage: Option<Value>,
+    /// Index in this parse's events where the current turn's events start.
+    turn_start: usize,
 }
 
 impl State {
@@ -215,9 +220,32 @@ impl State {
                     .or(self.session.take());
                 self.cwd = own("cwd").or(self.cwd.take());
             }
-            Some("turn_context") => self.cwd = own("cwd").or(self.cwd.take()),
+            Some("turn_context") => {
+                self.cwd = own("cwd").or(self.cwd.take());
+                self.model = own("model").or(self.model.take());
+            }
             _ => {}
         }
+    }
+}
+
+impl State {
+    /// The `last_token_usage` of a `token_count` record, `None` when the
+    /// record is another type, has null `info` or repeats the previous usage.
+    /// Remembers it as the latest.
+    fn note_usage(&mut self, rec: &Value) -> Option<Value> {
+        let payload = rec.get("payload")?;
+        if str_of(rec, "type") != Some("event_msg")
+            || str_of(payload, "type") != Some("token_count")
+        {
+            return None;
+        }
+        let last = payload.get("info")?.get("last_token_usage")?;
+        if !last.is_object() || self.last_usage.as_ref() == Some(last) {
+            return None;
+        }
+        self.last_usage = Some(last.clone());
+        Some(last.clone())
     }
 }
 
@@ -235,6 +263,12 @@ fn seed_state(path: &Path, upto: u64, meta: &mut State) -> io::Result<()> {
         if has(b"session_meta") || has(b"turn_context") {
             if let Line::Record(rec) = decode_line(&line) {
                 meta.update(&rec);
+            }
+        } else if has(b"token_count") {
+            // Only to know the last usage, so a repeat right after the
+            // resume point is still dropped.
+            if let Line::Record(rec) = decode_line(&line) {
+                meta.note_usage(&rec);
             }
         }
     }
@@ -279,7 +313,17 @@ fn handle_record(
         agent_id: None,
         model: None,
         usage: None,
+        // Usage is attached once at parse time (`attach_usage`).
+        msg_id: None,
     };
+    let assistant_origin = matches!(
+        (rtype, ptype, str_of(payload, "role")),
+        ("response_item", "message", Some("assistant")) | ("event_msg", "item_completed", _)
+    );
+    let mut template = template;
+    if assistant_origin {
+        template.model.clone_from(&meta.model);
+    }
     let mut sink = Sink {
         template,
         events,
@@ -288,6 +332,12 @@ fn handle_record(
     };
     match (rtype, ptype) {
         ("response_item", "message") => push_message(&mut sink, payload),
+        ("event_msg", "token_count") => {
+            if let Some(last) = meta.note_usage(rec) {
+                attach_usage(sink.events, meta.turn_start, &last);
+            }
+            meta.turn_start = sink.events.len();
+        }
         ("event_msg", "item_completed") => push_item(&mut sink, payload),
         ("compacted", _) => match str_of(payload, "message") {
             Some(text) => sink.push(EventKind::Summary, text),
@@ -297,6 +347,46 @@ fn handle_record(
             bump(&mut sink.stats.skipped_record_types, other);
         }
         _ => bump(&mut sink.stats.skipped_record_types, rtype),
+    }
+}
+
+/// Codex logs usage in a `token_count` record AFTER the model call it
+/// measures, so it is attached to an event of that call: the first assistant
+/// text or tool call emitted since the previous `token_count` (`from`), else
+/// the last event since then. With no event in the window (the call's events
+/// were in an earlier parse batch, or it only produced uncounted records) the
+/// usage is dropped rather than put on an unrelated event. `last_token_usage`
+/// (per call) is used, never the cumulative total. Codex `input_tokens`
+/// includes the cached part, so `input` is stored net of it to match Claude's
+/// convention (`input` + `cache_read` + `cache_creation` are disjoint);
+/// `output_tokens` already includes reasoning tokens.
+fn attach_usage(events: &mut [Event], from: usize, last: &Value) {
+    let window = events.get_mut(from..).unwrap_or_default();
+    let pick = window
+        .iter()
+        .position(|e| {
+            matches!(
+                e.kind,
+                EventKind::AssistantText | EventKind::ToolCall { .. }
+            )
+        })
+        .or_else(|| window.len().checked_sub(1));
+    let Some(event) = pick.and_then(|i| window.get_mut(i)) else {
+        return;
+    };
+    if event.usage.is_some() {
+        return;
+    }
+    let n = |k: &str| last.get(k).and_then(Value::as_u64);
+    let cached = n("cached_input_tokens");
+    let usage = TokenUsage {
+        input: n("input_tokens").map(|i| i.saturating_sub(cached.unwrap_or(0))),
+        output: n("output_tokens"),
+        cache_read: cached,
+        cache_creation: n("cache_write_input_tokens"),
+    };
+    if usage != TokenUsage::default() {
+        event.usage = Some(usage);
     }
 }
 

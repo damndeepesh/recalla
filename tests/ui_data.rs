@@ -51,6 +51,7 @@ fn event(line: u64, kind: StoredKind, text: &str) -> StoredEvent {
         agent_id: None,
         model: None,
         usage: None,
+        msg_id: None,
     }
 }
 

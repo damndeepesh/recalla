@@ -253,6 +253,9 @@ fn handle_record(
             .filter(|_| rtype == "assistant")
             .filter(|_| message_id.is_none_or(|id| !counted.contains(id)))
             .and_then(usage_of),
+        msg_id: message_id
+            .filter(|_| rtype == "assistant")
+            .map(str::to_owned),
     };
     let had_usage = template.usage.is_some();
     let mut sink = Sink {

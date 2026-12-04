@@ -107,7 +107,7 @@ fn session_start_injects_pack_and_records_hook_injection() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(vias, ["hook"]);
+    assert_eq!(vias, ["session-start"]);
     let (session, pack, tokens): (String, String, i64) = conn
         .query_row(
             "SELECT session_id, pack_text, candidate_tokens FROM injections",

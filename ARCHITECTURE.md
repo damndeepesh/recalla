@@ -185,7 +185,7 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
 - UI: `/api/sessions/{harness}/{id}` carries `findings`; the session side panel lists them.
 
 ## Agent trace (`trace`, `recalla trace`, D-041)
-- Schema v11: `events` carry `agent_id` (NULL = main), `model` and four token columns, filled by the Claude parser (record `agentId`, else the `subagents/agent-<id>.jsonl` name). Usage sits on the first event of a message id, deduped per parse batch. The v11 migration resets Claude source identities, so the next backfill re-reads them and fills old rows without duplicating.
+- Schema v11: `events` carry `agent_id` (NULL = main), `model` and four token columns, filled by the Claude parser (record `agentId`, else the `subagents/agent-<id>.jsonl` name). Usage sits on the first event of a message id, deduped per parse batch and, via the v12 `msg_id` column, across batches (the store drops a later duplicate). The v11 migration resets Claude source identities, so the next backfill re-reads them and fills old rows without duplicating.
 - `Store::agent_traces` aggregates per agent (SQL stays in `store`); `trace` builds the tree (parent from `agentId:` in the spawning tool result, else flat under main), links injections to the session and attributes diagnose findings per agent.
 - Output: text, JSON (`schema: 1`) or OTLP JSON to a file (ids via blake3). No network. Only counts, ids, tool names and redacted samples; no transcript text.
 - UI: the session API carries the agent tree; the side panel shows the Agents panel.

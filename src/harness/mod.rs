@@ -64,6 +64,9 @@ pub struct Event {
     /// Token usage of the message this event came from. Only the FIRST event
     /// of a record carries it, so summing events never double counts.
     pub usage: Option<TokenUsage>,
+    /// Provider message id (Claude repeats it over the records of one
+    /// message); the store attaches usage once per `(session, msg_id)`.
+    pub msg_id: Option<String>,
 }
 
 /// A session log found on disk.

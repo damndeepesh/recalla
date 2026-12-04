@@ -299,6 +299,7 @@ mod tests {
             agent_id: None,
             model: None,
             usage: None,
+            msg_id: None,
         }
     }
 

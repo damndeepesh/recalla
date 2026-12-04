@@ -53,6 +53,7 @@ fn event(line: u64, kind: StoredKind, text: &str) -> StoredEvent {
         agent_id: None,
         model: None,
         usage: None,
+        msg_id: None,
     }
 }
 
@@ -1194,7 +1195,7 @@ fn startup_prepare_reports_upgrades_once() {
          DROP INDEX provenance_session;
          DROP TABLE llm_extract_state; ALTER TABLE provenance DROP COLUMN extractor;
          ALTER TABLE memories DROP COLUMN shared_at;
-         DROP INDEX events_agent;
+         DROP INDEX events_agent; DROP INDEX events_msg; ALTER TABLE events DROP COLUMN msg_id;
          ALTER TABLE events DROP COLUMN agent_id; ALTER TABLE events DROP COLUMN model;
          ALTER TABLE events DROP COLUMN input_tokens;
          ALTER TABLE events DROP COLUMN output_tokens;

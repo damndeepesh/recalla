@@ -14,10 +14,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Added (agent trace)
 - `recalla trace <session> [--json] [--otlp FILE]`: per-agent tree for a session (main + sub-agents) with tool calls, errors, tokens, injected memories and diagnose findings. Text, JSON (`schema: 1`) or an OTLP JSON file; no network, no new dependency. The dashboard session page gets an Agents panel (D-041).
-- Schema v11: events store `agent_id`, model and token usage (Claude Code only; Codex and opencode leave them empty). Memory injections are linked to their session.
+- Schema v12 (on v11): events also store the provider message id so token usage counts once per message across ingest batches.
+- Injection `via` now distinguishes `session-start` and `file-recall` (older `hook` rows still display).
+- Schema v11: events store `agent_id`, model and token usage (Claude Code, Codex and opencode; `agent_id` is Claude Code only). Memory injections are linked to their session.
 
 ### Changed (agent trace)
-- The first backfill after upgrading re-reads Claude transcripts (schema v11 resets source identities) to fill the new columns; no memories are duplicated.
+- The first backfill after upgrading re-reads Claude transcripts (schema v11/v12 reset source identities and v12 clears Claude token counts to re-attach them once) to fill the new columns; no memories are duplicated.
 
 ### Added (diagnose)
 - `recalla diagnose`: finds repeated failures, same-error retries, edit churn and failed stretches in past Claude, Codex and opencode sessions (current project, last 30 days by default; `--all`, `--all-time`, `--session`, `--json`). The session page in `recalla ui` lists a session's findings. `--remember` (opt-in) stores a gotcha with the failing command, never its output, for commands that failed repeatedly in 2+ sessions (D-036).
