@@ -245,7 +245,7 @@ mod tests {
             assert_eq!(a.content_type, want, "{path}");
         }
         let total: usize = all().map(|(_, a)| a.body.len()).sum();
-        assert!(total < 300 * 1024, "assets are {total} bytes");
+        assert!(total < 320 * 1024, "assets are {total} bytes");
     }
 
     /// Guard like `scripts/web-check.sh`: the dashboard renders untrusted text

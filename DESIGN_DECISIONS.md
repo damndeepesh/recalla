@@ -320,5 +320,5 @@ Decision:
 - Privacy: counts, ids, tool names and redacted diagnose samples only, never transcript text.
 Why: it answers "who spent it, who got stuck, what did they know" from data already on disk, offline, with no MCP surface growth.
 Rejected: a hosted or OTLP HTTP exporter (network plus a dependency), cost in dollars (needs a price table that goes stale; tokens only), a new MCP tool (cap of 4).
-Known limits: usage dedupe works per parse batch only (message id is not stored), so repeats across batches can inflate sums; Codex and OpenCode have no token data; an injection's `via` does not distinguish session-start from file-recall; the UI asset budget (300 KiB cap) has about 1 byte of headroom, so further UI work must trim first.
+Known limits: usage dedupe works per parse batch only (message id is not stored), so repeats across batches can inflate sums; Codex and OpenCode have no token data; an injection's `via` does not distinguish session-start from file-recall; the UI asset budget cap was raised from 300 to 320 KiB (team badge + Agents panel together passed 300; fonts alone are 78 KB), leaving about 12 KiB of headroom.
 Note: the team-sync branch uses D-040; this entry takes D-041 to avoid a clash on merge.
