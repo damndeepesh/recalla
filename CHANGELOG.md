@@ -12,6 +12,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `recalla sync --repo DIR [--dry-run]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched ones stay dormant until a checkout exists. Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
 - Team memories enter packs labelled `(team: author)`; `why` shows author and date, `doctor` reports team state, and the dashboard badges team memories.
 
+### Added (agent trace)
+- `recalla trace <session> [--json] [--otlp FILE]`: per-agent tree for a session (main + sub-agents) with tool calls, errors, tokens, injected memories and diagnose findings. Text, JSON (`schema: 1`) or an OTLP JSON file; no network, no new dependency. The dashboard session page gets an Agents panel (D-041).
+- Schema v11: events store `agent_id`, model and token usage (Claude Code only; Codex and opencode leave them empty). Memory injections are linked to their session.
+
+### Changed (agent trace)
+- The first backfill after upgrading re-reads Claude transcripts (schema v11 resets source identities) to fill the new columns; no memories are duplicated.
+
 ### Added (diagnose)
 - `recalla diagnose`: finds repeated failures, same-error retries, edit churn and failed stretches in past Claude, Codex and opencode sessions (current project, last 30 days by default; `--all`, `--all-time`, `--session`, `--json`). The session page in `recalla ui` lists a session's findings. `--remember` (opt-in) stores a gotcha with the failing command, never its output, for commands that failed repeatedly in 2+ sessions (D-036).
 

@@ -19,4 +19,4 @@ Show what each agent in a session (main + sub-agents) did, what it cost in token
 3. [x] Memory-injection link: which injected memories each agent saw (injection ledger by session + time window).
 4. [x] Diagnose overlay: failures, retry loops and churn from `recalla diagnose` attributed per agent in the tree.
 5. [x] `recalla trace --json` (stable schema) + optional OTLP export behind a cargo feature flag (default off, no network by default).
-6. [ ] Docs + DESIGN_DECISIONS entry (schema v11, per-first-event usage, NULL policy, OTLP flag).
+6. [x] Docs + DESIGN_DECISIONS entry (schema v11, per-first-event usage, NULL policy, OTLP flag).
