@@ -26,7 +26,7 @@ Share chosen memories between teammates through a plain git repo they already ha
 - [x] 2 Portable project id (git remote) + import mapping + tests
 - [x] 3 Team file export (strip, author, `origin: team`) + validate/import (reuse `mirror::rebuild` parse)
 - [x] 4 `sync` via git (injected runner like `init_cmd`; tests with local bare repo)
-- [ ] 5 `why` shows team provenance; doctor line; UI badge
+- [x] 5 `why` shows team provenance; doctor line; UI badge
 - [ ] 6 Docs: D-040, ARCHITECTURE, README, CHANGELOG, AGENTS.md; `make check`, `make e2e`
 
 ## Risks

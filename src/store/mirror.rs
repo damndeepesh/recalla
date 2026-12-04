@@ -132,6 +132,56 @@ impl Store {
         )
     }
 
+    /// Live memories kept under a dormant `team:<id>` key (their repository
+    /// had no local checkout when imported), in full.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn dormant_docs(&self) -> Result<Vec<FullMemory>, StoreError> {
+        load_full(
+            &self.conn,
+            "m.scope_project LIKE 'team:%' ESCAPE '\\'
+             AND m.status IN ('active', 'needs_reverify')",
+        )
+    }
+
+    /// `(shared by you, received from teammates, still dormant)`: live
+    /// memories marked shared, live memories with a `team` provenance entry,
+    /// and live ones under a dormant `team:` key.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn team_counts(&self) -> Result<(u64, u64, u64), StoreError> {
+        let (a, b, c): (i64, i64, i64) = self.conn.query_row(
+            "SELECT
+               COALESCE(SUM(m.shared_at IS NOT NULL), 0),
+               COALESCE(SUM(EXISTS (SELECT 1 FROM provenance p
+                                    WHERE p.memory_id = m.id AND p.origin = 'team')), 0),
+               COALESCE(SUM(m.scope_project LIKE 'team:%' ESCAPE '\\'), 0)
+             FROM memories m WHERE m.status IN ('active', 'needs_reverify')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok((a.unsigned_abs(), b.unsigned_abs(), c.unsigned_abs()))
+    }
+
+    /// `(author, shared_at)` of each `team` provenance entry of a memory,
+    /// oldest first. The author is stored in the entry's `harness` column.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn team_entries(&self, uid: &str) -> Result<Vec<(String, i64)>, StoreError> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT COALESCE(p.harness, 'unknown'), p.created_at
+                 FROM provenance p JOIN memories m ON m.id = p.memory_id
+                 WHERE m.uid = ?1 AND p.origin = 'team' ORDER BY p.id",
+            )?
+            .query_map([uid], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Every distinct project key any memory is scoped to.
     ///
     /// # Errors

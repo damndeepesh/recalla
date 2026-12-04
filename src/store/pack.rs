@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::ingest::get_u64;
 use super::{MEMORY_COLS, Store, StoreError, memory_from_row};
-use crate::model::{Kind, Memory, Status};
+use crate::model::{Kind, Memory, Origin, Provenance, Status};
 
 /// Shortest uid prefix `memories_by_uid_prefix` accepts.
 pub const MIN_PREFIX: usize = 4;
@@ -143,6 +143,33 @@ impl Store {
             let reasons = self.stale_reasons(project)?;
             for m in &mut memories {
                 m.stale_reason = reasons.get(&m.uid).cloned();
+            }
+        }
+        if project.is_some() {
+            // Only the `team` provenance entries are loaded, so a pack can
+            // label a teammate's memory with its author.
+            let mut authors: HashMap<String, String> = HashMap::new();
+            for row in self
+                .conn
+                .prepare(
+                    "SELECT m.uid, COALESCE(p.harness, 'unknown')
+                     FROM provenance p JOIN memories m ON m.id = p.memory_id
+                     WHERE p.origin = 'team' AND m.scope_project = ?1 ORDER BY p.id DESC",
+                )?
+                .query_map([project], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+            {
+                let (uid, author) = row?;
+                authors.insert(uid, author);
+            }
+            for m in &mut memories {
+                if let Some(author) = authors.remove(&m.uid) {
+                    m.provenance = vec![Provenance {
+                        harness: Some(author),
+                        ..Provenance::new(Origin::Team)
+                    }];
+                }
             }
         }
         Ok(memories)

@@ -131,6 +131,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     checks.push(check_last_capture(inputs, store.as_ref()));
     checks.push(check_last_injection(inputs, store.as_ref()));
     checks.push(check_mirror(store.as_ref()));
+    checks.push(check_team(store.as_ref()));
     checks.push(check_hook_log(&inputs.data_dir));
     checks
 }
@@ -464,6 +465,27 @@ fn check_mirror(store: Option<&Store>) -> Check {
     }
 }
 
+/// Team sharing is optional: never worse than `Ok`. The team repo is passed
+/// to `recalla sync` each time and not stored, so no last-sync time exists;
+/// what is derivable is what sharing has left in the database.
+fn check_team(store: Option<&Store>) -> Check {
+    let name = "team";
+    let Some(store) = store else {
+        return Check::new(name, Level::Skip, "no database");
+    };
+    match store.team_counts() {
+        Ok((0, 0, _)) => Check::new(name, Level::Ok, "not in use"),
+        Ok((shared, received, dormant)) => {
+            let mut detail = format!("{shared} shared by you, {received} from teammates");
+            if dormant > 0 {
+                let _ = write!(detail, " ({dormant} waiting for a local checkout)");
+            }
+            Check::new(name, Level::Ok, detail)
+        }
+        Err(e) => Check::new(name, Level::Warn, clip(&e.to_string())),
+    }
+}
+
 fn check_hook_log(data_dir: &Path) -> Check {
     let name = "hook log";
     let lines = hook::log_tail(data_dir, HOOK_LOG_LINES);
@@ -481,6 +503,33 @@ fn check_hook_log(data_dir: &Path) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_check_is_never_a_problem() {
+        use crate::model::{Kind, NewMemory, Origin, Provenance, Scope};
+        assert_eq!(check_team(None).level, Level::Skip);
+        let mut store = Store::open_in_memory().unwrap();
+        let c = check_team(Some(&store));
+        assert_eq!((c.level, c.detail.as_str()), (Level::Ok, "not in use"));
+        let new = NewMemory {
+            kind: Kind::Fact,
+            text: "Tests live in tests/".into(),
+            scope: Scope::Project("team:github.com/org/app".into()),
+            confidence: 0.8,
+            importance: 2,
+        };
+        let prov = Provenance {
+            harness: Some("Alice".into()),
+            ..Provenance::new(Origin::Team)
+        };
+        store.import_team(&new, &prov, 1, &[]).unwrap();
+        let c = check_team(Some(&store));
+        assert_eq!(c.level, Level::Ok);
+        assert_eq!(
+            c.detail,
+            "0 shared by you, 1 from teammates (1 waiting for a local checkout)"
+        );
+    }
 
     #[test]
     fn age_buckets() {

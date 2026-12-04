@@ -215,6 +215,9 @@ fn run(
         "imported {} new, {} dormant, {} already known",
         imp.imported, imp.dormant, imp.existing
     );
+    if imp.adopted > 0 {
+        let _ = writeln!(out, "adopted {} dormant into a local project", imp.adopted);
+    }
     for s in &imp.skipped {
         let _ = writeln!(err, "skipped {}: {}", s.what, s.reason);
     }

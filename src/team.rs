@@ -150,6 +150,8 @@ pub struct ImportReport {
     pub dormant: usize,
     /// Memories already present (only their team provenance may have grown).
     pub existing: usize,
+    /// Dormant memories moved to a local project whose checkout appeared.
+    pub adopted: usize,
     pub skipped: Vec<Skipped>,
 }
 
@@ -509,6 +511,45 @@ fn check_team_file(doc: &FullMemory, dir_name: Option<&str>) -> Option<&'static 
     }
 }
 
+/// Moves memories kept under a dormant `team:<id>` key to the local project
+/// whose checkout now matches `id`. Like `promote`, the memory is stored in
+/// the new scope (its uid depends on scope) and the dormant one is
+/// superseded; a memory already present locally just gains the team
+/// provenance. Idempotent: superseded memories are no longer dormant.
+fn adopt_dormant(store: &mut Store, known: &[String]) -> Result<usize, TeamError> {
+    let mut adopted = 0;
+    let mut cache: HashMap<String, Option<String>> = HashMap::new();
+    for doc in store.dormant_docs()? {
+        let m = &doc.memory;
+        let Scope::Project(key) = &m.scope else {
+            continue;
+        };
+        let Some(pid) = key.strip_prefix(DORMANT_PREFIX) else {
+            continue;
+        };
+        let Some(local) = cache
+            .entry(pid.to_owned())
+            .or_insert_with(|| local_project_for(pid, known).map(str::to_owned))
+            .clone()
+        else {
+            continue;
+        };
+        let new = NewMemory {
+            kind: m.kind,
+            text: m.text.clone(),
+            scope: Scope::Project(local),
+            confidence: m.confidence,
+            importance: m.importance,
+        };
+        for (prov, at) in m.provenance.iter().zip(&doc.provenance_at) {
+            store.import_team(&new, prov, *at, &m.anchors)?;
+        }
+        store.supersede(&m.uid, &model::uid(new.kind, &new.scope, &new.text))?;
+        adopted += 1;
+    }
+    Ok(adopted)
+}
+
 /// Imports every team file under `<repo>/recalla/`. Each file is parsed and
 /// verified like a mirror file (stable under `redact`, uid matches content);
 /// refused files are reported and skipped, the rest go in. The portable
@@ -516,7 +557,8 @@ fn check_team_file(doc: &FullMemory, dir_name: Option<&str>) -> Option<&'static 
 /// kept dormant under [`dormant_key`]. Symlinks are never followed (reported
 /// as skipped). Existing memories (same uid) keep
 /// their `seen_count` and `updated_at`; they only gain the team provenance
-/// entry. Nothing is ever deleted.
+/// entry. Dormant memories whose checkout has since appeared are adopted
+/// first. Nothing is ever deleted.
 ///
 /// # Errors
 /// Store or file-system failure.
@@ -525,10 +567,11 @@ pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError>
     let root = repo.join(TEAM_DIR);
     let (paths, links) = team_files(repo).map_err(io_err(&root))?;
     report.skipped = links;
+    let known = store.project_keys()?;
+    report.adopted = adopt_dormant(store, &known)?;
     if paths.is_empty() {
         return Ok(report);
     }
-    let known = store.project_keys()?;
     let mut mapped: HashMap<String, Option<String>> = HashMap::new();
     for path in paths {
         let name = shown(&path);
@@ -837,6 +880,72 @@ mod tests {
             import(&mut bob, &tmp.path().join("empty")).unwrap(),
             ImportReport::default()
         );
+    }
+
+    #[test]
+    fn dormant_memories_are_adopted_once_a_checkout_appears() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = repo_with_origin(tmp.path(), "alice-app", "git@github.com:org/app.git");
+        let shared = tmp.path().join("shared");
+        let mut alice = Store::open_in_memory().unwrap();
+        let uid = share(&mut alice, &a, Kind::Decision, "Use sqlite for the index");
+        alice
+            .add_anchor(&uid, &Anchor::new(a.join("src/db.rs").to_string_lossy()))
+            .unwrap();
+        share(&mut alice, &a, Kind::Fact, "Both of us know this");
+        export(&alice, &shared, "Alice").unwrap();
+
+        let mut bob = Store::open_in_memory().unwrap();
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!((r.dormant, r.adopted), (2, 0), "{r:?}");
+        let dormant = dormant_key("github.com/org/app");
+        let dormant_uid = model::uid(
+            Kind::Decision,
+            &Scope::Project(dormant.clone()),
+            "Use sqlite for the index",
+        );
+
+        // Bob clones the repo later and already noted one of the facts.
+        let b = repo_with_origin(tmp.path(), "bob-app", "https://github.com/Org/app");
+        let key = b.to_string_lossy().into_owned();
+        let own = NewMemory {
+            kind: Kind::Fact,
+            text: "Both of us know this".into(),
+            scope: Scope::Project(key.clone()),
+            confidence: 0.9,
+            importance: 2,
+        };
+        bob.insert(&own, &Provenance::new(Origin::Remember))
+            .unwrap();
+
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!(r.adopted, 2, "{r:?}");
+        let moved = model::uid(
+            Kind::Decision,
+            &Scope::Project(key.clone()),
+            "Use sqlite for the index",
+        );
+        let got = bob.get(&moved).unwrap().unwrap();
+        assert_eq!(got.status, Status::Active);
+        assert_eq!(got.anchors.len(), 1);
+        assert_eq!(bob.team_entries(&moved).unwrap()[0].0, "Alice");
+        let old = bob.get(&dormant_uid).unwrap().unwrap();
+        assert_eq!(old.status, Status::Superseded);
+        // The fact Bob already had gained the team entry, with no duplicate.
+        let fact = model::uid(Kind::Fact, &Scope::Project(key), "Both of us know this");
+        assert_eq!(bob.team_entries(&fact).unwrap().len(), 1);
+        let live = bob
+            .memories_for_project(
+                Some(&b.to_string_lossy()),
+                &[Status::Active, Status::NeedsReverify],
+            )
+            .unwrap();
+        assert_eq!(live.len(), 2);
+
+        // Idempotent.
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!((r.adopted, r.imported, r.dormant), (0, 0, 0), "{r:?}");
+        assert!(bob.dormant_docs().unwrap().is_empty());
     }
 
     // ---- hostile team files ----

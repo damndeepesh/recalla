@@ -5,6 +5,7 @@ task: "team-sync: owner said go 2026-12-04, decision = shared memories enter pac
 plan: .agent/plans/team-sync.md
 status: in_progress
 done:
+  - "2026-12-05 team-sync security fix committed (807124a: portable-id check, team: dormant namespace, symlink-safe export/import). step 5 (dormant adoption, why/pack label/doctor/UI badge) building in main tree. agent-trace: step 1 committed 0f80dcf, step 2 (dedup tokens at ingest, agent_tree, /agents API, Agents panel) built in worktree .claude/worktrees/agent-ab2a831b76afed675, make check being verified, not yet browser-checked"
   - "2026-12-05 team-sync step 4 committed (ae257b3, check green). Opus builder fixing security findings in team.rs (scope injection, symlinks; sync_cmd.rs same root cause). agent-trace step 1 (schema v11 agent_id+tokens) built in worktree .claude/worktrees/agent-ab2a831b76afed675, uncommitted, check being verified; branch may be named worktree-agent-* (rename to feature/agent-trace)"
   - "2026-12-05 team-sync step 3 committed (3047766, make check green). Step 4 (sync via git) being built by a builder in main tree. Agent-trace (observability) validated vs grafana/agento11y: build narrow = tree + memory-injection link + diagnose overlay; step 1 (schema v11 agent_id + tokens) building in worktree .claude/worktrees on feature/agent-trace, plan .agent/plans/agent-trace.md"
   - "README.md rewritten (quick start via recalla init, grouped command reference, e2e 88); uncommitted, revert init section if released before init ships"
@@ -15,6 +16,7 @@ done:
   - "0.3.3 prepped on chore/release-0.3.3 (extract --llm, pasted-content fix); owner go given 2026-12-03; PR to main, tag after merge"
   - "dogfood 2026-11-26: fix/extract-skip-pasted (d7e63b4, check green, unmerged): pasted_content no longer mined (a CI log line became a preference). Findings: installed binary is 0.3.0 (stale); pack is mostly bare procedures + context-free decisions; real design knowledge (extract-llm spike/verdict) never reaches memory"
 next:
+  - "agent-trace: commit step 2, then step 3 memory-injection link, 4 diagnose overlay, 5 trace --json + OTLP flag, 6 docs; one browser check of Agents panel near the end"
   - "after security fix: verify, commit, then team-sync steps 5-6 (why/doctor/UI badge; docs D-040, e2e). agent-trace: commit step 1, step 2 dedups tokens by message id (overcount risk) + tree API/UI"
   - "verify + commit team-sync step 4 (make check), then steps 5-6; verify + commit agent-trace step 1 in its worktree (rebase on team-sync if it moves)"
   - "owner: decide release (0.3.3 prepped on chore/release-0.3.3; dev now has much more, version bump + changelog needed)"
