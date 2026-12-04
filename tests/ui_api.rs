@@ -1104,6 +1104,7 @@ fn startup_prepare_reports_upgrades_once() {
          DROP INDEX memories_seen; DROP INDEX memories_confidence;
          DROP INDEX provenance_session;
          DROP TABLE llm_extract_state; ALTER TABLE provenance DROP COLUMN extractor;
+         ALTER TABLE memories DROP COLUMN shared_at;
          PRAGMA user_version = 7;",
     )
     .unwrap();

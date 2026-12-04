@@ -386,6 +386,20 @@ enum Command {
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
     },
+    /// Share a decision, fact, procedure or gotcha with your team (project memories only).
+    Share {
+        /// Memory id or a prefix of at least 4 hex characters.
+        id: String,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Stop sharing a memory with your team.
+    Unshare {
+        /// Memory id or a prefix of at least 4 hex characters.
+        id: String,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
     /// Move a memory to another scope: global (all projects) or one project.
     Promote {
         /// Memory id or a prefix of at least 4 hex characters.
@@ -793,6 +807,8 @@ where
         }
         Command::Confirm { id, data_dir } => run_confirm(&id, data_dir, out, err),
         Command::Forget { id, data_dir } => run_forget(&id, data_dir, out, err),
+        Command::Share { id, data_dir } => run_share(&id, true, data_dir, out, err),
+        Command::Unshare { id, data_dir } => run_share(&id, false, data_dir, out, err),
         Command::Promote {
             id,
             global: _,
@@ -1071,6 +1087,69 @@ fn run_confirm(
     }
 }
 
+/// Resolves a memory id or prefix to exactly one memory. On failure the
+/// message is already written to `err` and the exit code is returned.
+fn resolve_memory(store: &Store, id: &str, err: &mut impl Write) -> Result<Memory, u8> {
+    let found = match store.memories_by_uid_prefix(id) {
+        Ok(f) => f,
+        Err(e) => return Err(emit(err, &format!("error: {e}\n"), USAGE)),
+    };
+    match found.len() {
+        0 => Err(emit(
+            err,
+            &format!("error: no memory matches {id}\n"),
+            SOME_FAILED,
+        )),
+        1 => Ok(found.into_iter().next().expect("len is 1")),
+        n => {
+            let mut t = format!("error: {id} matches {n} memories; use a longer prefix:\n");
+            for m in &found {
+                let _ = writeln!(
+                    t,
+                    "  {}  {}",
+                    prefix(&m.uid, 12),
+                    truncate_chars(&clean(&m.text), 70)
+                );
+            }
+            Err(emit(err, &t, USAGE))
+        }
+    }
+}
+
+/// `recalla share <id>` / `recalla unshare <id>`.
+fn run_share(
+    id: &str,
+    shared: bool,
+    data_dir: Option<PathBuf>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let mut store = match open_existing(&data_dir) {
+        Ok(s) => s,
+        Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    };
+    let m = match resolve_memory(&store, id, err) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
+    if let Err(e) = store.set_shared(&m.uid, shared) {
+        return emit(err, &format!("error: {e}\n"), SOME_FAILED);
+    }
+    warn_mirror(&mut store, &data_dir, err);
+    let short = prefix(&m.uid, 8);
+    let text = truncate_chars(&clean(&m.text), 80);
+    let msg = if shared {
+        format!("Shared {short}: {text}\nUndo with: recalla unshare {short}\n")
+    } else {
+        format!("Unshared {short}: {text}\n")
+    };
+    emit(out, &msg, OK)
+}
+
 /// `recalla forget <id>`: archive one memory (human path, so Global memories
 /// are allowed). An ambiguous or malformed id is a usage error listing the
 /// candidates; an unknown id is a failure.
@@ -1088,34 +1167,9 @@ fn run_forget(
         Ok(s) => s,
         Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
     };
-    let found = match store.memories_by_uid_prefix(id) {
-        Ok(f) => f,
-        Err(e) => return emit(err, &format!("error: {e}\n"), USAGE),
-    };
-    let m = match found.as_slice() {
-        [] => {
-            return emit(
-                err,
-                &format!("error: no memory matches {id}\n"),
-                SOME_FAILED,
-            );
-        }
-        [m] => m,
-        many => {
-            let mut t = format!(
-                "error: {id} matches {} memories; use a longer prefix:\n",
-                many.len()
-            );
-            for m in many {
-                let _ = writeln!(
-                    t,
-                    "  {}  {}",
-                    prefix(&m.uid, 12),
-                    truncate_chars(&clean(&m.text), 70)
-                );
-            }
-            return emit(err, &t, USAGE);
-        }
+    let m = match resolve_memory(&store, id, err) {
+        Ok(m) => m,
+        Err(code) => return code,
     };
     let short = prefix(&m.uid, 8);
     if m.status == Status::Archived {

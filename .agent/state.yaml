@@ -1,10 +1,11 @@
 updated: 2026-12-03
 milestone: v0.4 (dev)
 branch: feature/team-sync
-task: "team-sync plan written, awaiting owner go + decision (received team memories: auto in packs vs confirm first); init+installer (D-039) already on dev"
+task: "team-sync: owner said go 2026-12-04, decision = shared memories enter packs automatically, labelled, archivable. Step 1 done (schema v10 shared_at, share/unshare); next step 2 portable project id"
 plan: .agent/plans/team-sync.md
-status: blocked_on_owner
+status: in_progress
 done:
+  - "README.md rewritten (quick start via recalla init, grouped command reference, e2e 88); uncommitted, revert init section if released before init ships"
   - "2026-12-03 on dev (local): pack quality gate D-035, recalla diagnose D-036, seen_count replay fix D-037, AskUserQuestion decisions D-038, e2e 88/88 (cherry-picked 2ff6887+8c2d613 from release branch)"
   - "feature/diagnose (D-036): recalla diagnose + opt-in --remember (command only, security-reviewed) + session-page panel; real-DB run found 4 genuine findings in 0.6s; browser-verified"
   - "feature/pack-gate (local, make check green): quality gate, rationale join, documented-command filter, extractor v4 (D-035); scratch real-DB pack 340->202 tok. e2e has 8 pre-existing failures on dev too (real opencode DB on this machine)"
