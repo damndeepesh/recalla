@@ -165,6 +165,11 @@ fn portable_path(path: &str, project: &str) -> Option<String> {
     ok.then(|| rel.to_owned())
 }
 
+/// The text as it appears in a team file: project path made relative, redacted.
+fn team_text(text: &str, key: &str) -> String {
+    redact(&text.replace(key, ".")).text.into_owned()
+}
+
 /// The shareable form of one memory: no transcript traces, redacted, scoped
 /// to the portable project id, with one `team` provenance entry.
 fn team_doc(
@@ -175,7 +180,7 @@ fn team_doc(
     author: &str,
 ) -> Result<FullMemory, &'static str> {
     let m = &doc.memory;
-    let text = redact(&m.text.replace(key, ".")).text.into_owned();
+    let text = team_text(&m.text, key);
     let scope = Scope::Project(pid.to_owned());
     let clean = |s: &Option<String>| s.as_deref().map(|s| redact(s).text.into_owned());
     let anchors = m
@@ -270,6 +275,54 @@ pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, 
         report.written.push(path);
     }
     Ok(report)
+}
+
+/// Team files this machine wrote for memories that are no longer shared
+/// (unshared, archived or superseded). Files that came from teammates are
+/// never listed: memories that exist only through an import have no local provenance.
+///
+/// # Errors
+/// Store failure.
+pub fn retract_candidates(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, TeamError> {
+    let mut ids: HashMap<String, Option<String>> = HashMap::new();
+    let mut found = Vec::new();
+    for doc in store.retractable_docs()? {
+        let m = &doc.memory;
+        let Scope::Project(key) = &m.scope else {
+            continue;
+        };
+        let pid = ids
+            .entry(key.clone())
+            .or_insert_with(|| portable_id(Path::new(key)))
+            .clone();
+        let Some(pid) = pid else { continue };
+        let uid = model::uid(
+            m.kind,
+            &Scope::Project(pid.clone()),
+            &team_text(&m.text, key),
+        );
+        let path = repo
+            .join(TEAM_DIR)
+            .join(mirror::project_slug(&pid))
+            .join(format!("{uid}.md"));
+        if path.is_file() && !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+/// Deletes the files [`retract_candidates`] lists; returns them. Local
+/// memories are untouched.
+///
+/// # Errors
+/// Store or file-system failure.
+pub fn retract(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, TeamError> {
+    let files = retract_candidates(store, repo)?;
+    for f in &files {
+        fs::remove_file(f).map_err(io_err(f))?;
+    }
+    Ok(files)
 }
 
 /// Why a parsed team file is refused, as a message that never echoes content.

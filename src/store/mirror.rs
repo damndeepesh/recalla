@@ -114,6 +114,24 @@ impl Store {
             .collect()
     }
 
+    /// Own project memories that are not (or no longer) shared: unshared,
+    /// archived or superseded, excluding memories that exist only because a
+    /// team file was imported (no local provenance).
+    /// Used to retract the team files they once produced.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn retractable_docs(&self) -> Result<Vec<FullMemory>, StoreError> {
+        load_full(
+            &self.conn,
+            "m.scope_project IS NOT NULL
+             AND m.kind IN ('decision', 'fact', 'procedure', 'gotcha')
+             AND NOT (m.shared_at IS NOT NULL AND m.status IN ('active', 'needs_reverify'))
+             AND EXISTS (SELECT 1 FROM provenance t
+                         WHERE t.memory_id = m.id AND t.origin <> 'team')",
+        )
+    }
+
     /// Every distinct project key any memory is scoped to.
     ///
     /// # Errors

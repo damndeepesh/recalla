@@ -25,6 +25,7 @@ pub mod paths;
 pub mod redact;
 pub mod select;
 pub mod store;
+pub mod sync_cmd;
 pub mod team;
 pub mod ui;
 
