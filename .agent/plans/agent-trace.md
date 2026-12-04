@@ -18,5 +18,5 @@ Show what each agent in a session (main + sub-agents) did, what it cost in token
 2. [x] Tree view API + UI: per-session agent tree (parent/child via the Task tool call that spawned each agent), tokens and errors per node.
 3. [x] Memory-injection link: which injected memories each agent saw (injection ledger by session + time window).
 4. [x] Diagnose overlay: failures, retry loops and churn from `recalla diagnose` attributed per agent in the tree.
-5. [ ] `recalla trace --json` (stable schema) + optional OTLP export behind a cargo feature flag (default off, no network by default).
+5. [x] `recalla trace --json` (stable schema) + optional OTLP export behind a cargo feature flag (default off, no network by default).
 6. [ ] Docs + DESIGN_DECISIONS entry (schema v11, per-first-event usage, NULL policy, OTLP flag).

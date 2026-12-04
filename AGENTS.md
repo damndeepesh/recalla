@@ -23,6 +23,7 @@ Local-first memory engine for coding agents. It backfills session history into a
 - `recalla doctor [--data-dir D] [--settings P] [--json]`: wiring/health check (hooks, MCP for Claude and Codex, db, last capture/injection); exit 1 on a failed check
 - `recalla check [--project P] [--json]` / `recalla confirm <id>` / `recalla forget <id>`: flag memories whose anchored code changed / re-anchor one / archive a wrong one
 - `recalla diagnose [--session ID|--project P|--all] [--since DAYS|--all-time] [--json] [--remember]`: find repeated failures, retry loops and edit churn in past sessions; `--remember` stores a gotcha (command only) for ones seen in 2+ sessions
+- `recalla trace <SESSION_ID> [--harness H] [--data-dir D] [--json] [--otlp FILE]`: one session's agent tree (events, tools, errors, tokens, model), injections and findings; `--json` is `schema: 1`; `--otlp` writes OTLP/JSON traces (atomic, refuses symlinks)
 - `recalla promote <id> [--global | --project KEY]`: move a preference/decision/etc. to global or one project (supersedes the original; CLI + UI only, never MCP)
 - `recalla share|unshare <id>`: opt a decision/convention/gotcha/architecture memory in or out of team sharing
 - `recalla sync --repo DIR [--dry-run]`: git-based team sync (pull, import, retract own, export, push); only network use, via git
