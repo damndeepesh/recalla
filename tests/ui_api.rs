@@ -50,6 +50,9 @@ fn event(line: u64, kind: StoredKind, text: &str) -> StoredEvent {
         tool_id: None,
         is_error: false,
         text: text.into(),
+        agent_id: None,
+        model: None,
+        usage: None,
     }
 }
 
@@ -1105,6 +1108,12 @@ fn startup_prepare_reports_upgrades_once() {
          DROP INDEX provenance_session;
          DROP TABLE llm_extract_state; ALTER TABLE provenance DROP COLUMN extractor;
          ALTER TABLE memories DROP COLUMN shared_at;
+         DROP INDEX events_agent;
+         ALTER TABLE events DROP COLUMN agent_id; ALTER TABLE events DROP COLUMN model;
+         ALTER TABLE events DROP COLUMN input_tokens;
+         ALTER TABLE events DROP COLUMN output_tokens;
+         ALTER TABLE events DROP COLUMN cache_read_tokens;
+         ALTER TABLE events DROP COLUMN cache_creation_tokens;
          PRAGMA user_version = 7;",
     )
     .unwrap();

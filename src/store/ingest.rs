@@ -104,6 +104,36 @@ pub struct StoredEvent {
     pub tool_id: Option<String>,
     pub is_error: bool,
     pub text: String,
+    /// Sub-agent id; `None` is the main agent.
+    pub agent_id: Option<String>,
+    pub model: Option<String>,
+    pub usage: Option<TokenUsage>,
+}
+
+/// Token usage of one message; each field is `None` when the log omits it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenUsage {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub cache_creation: Option<u64>,
+}
+
+/// Everything one agent did in one session (`agent_id` `None` is the main
+/// agent). Token sums are `None` when no event of the agent reported usage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentTrace {
+    pub session_id: String,
+    pub agent_id: Option<String>,
+    pub events: u64,
+    pub tool_calls: u64,
+    pub errors: u64,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_creation_tokens: Option<u64>,
+    pub first_ts: Option<i64>,
+    pub last_ts: Option<i64>,
 }
 
 /// Offsets and counts are `u64` in Rust and `INTEGER` (i64) in SQLite.
@@ -206,37 +236,7 @@ impl Store {
             tx.execute("DELETE FROM segments WHERE source_id = ?1", [source_id])?;
             tx.execute("UPDATE sources SET events = 0 WHERE id = ?1", [source_id])?;
         }
-        let mut added = 0u64;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR IGNORE INTO events (source_id, harness, session_id, message_uuid,
-                     parent_uuid, line, seq, byte_offset, ts, cwd, git_branch, sidechain, kind,
-                     tool_name, tool_id, is_error, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17)",
-            )?;
-            for e in events {
-                added += insert.execute(params![
-                    source_id,
-                    e.harness,
-                    e.session_id,
-                    e.message_uuid,
-                    e.parent_uuid,
-                    int(e.line)?,
-                    e.seq,
-                    int(e.byte_offset)?,
-                    e.ts,
-                    e.cwd,
-                    e.git_branch,
-                    e.sidechain,
-                    e.kind.as_str(),
-                    e.tool_name,
-                    e.tool_id,
-                    e.is_error,
-                    e.text,
-                ])? as u64;
-            }
-        }
+        let added = Self::insert_events(&tx, source_id, events)?;
         if let Some(s) = segment {
             tx.execute(
                 "INSERT OR IGNORE INTO segments (source_id, start_offset, end_offset, hash)
@@ -264,6 +264,85 @@ impl Store {
         Ok(added)
     }
 
+    /// Inserts the events not yet stored (same source, line, seq) and returns
+    /// how many were new; for the ones already stored, fills trace columns.
+    fn insert_events(
+        tx: &rusqlite::Transaction<'_>,
+        source_id: i64,
+        events: &[StoredEvent],
+    ) -> Result<u64, StoreError> {
+        let mut added = 0u64;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO events (source_id, harness, session_id, message_uuid,
+                     parent_uuid, line, seq, byte_offset, ts, cwd, git_branch, sidechain, kind,
+                     tool_name, tool_id, is_error, text, agent_id, model, input_tokens,
+                     output_tokens, cache_read_tokens, cache_creation_tokens)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+            )?;
+            // A replayed event keeps its row but fills trace columns it lacks
+            // (backfill of events ingested before v11); never overwrites.
+            let mut fill = tx.prepare_cached(
+                "UPDATE events SET
+                     agent_id = COALESCE(agent_id, ?4), model = COALESCE(model, ?5),
+                     input_tokens = COALESCE(input_tokens, ?6),
+                     output_tokens = COALESCE(output_tokens, ?7),
+                     cache_read_tokens = COALESCE(cache_read_tokens, ?8),
+                     cache_creation_tokens = COALESCE(cache_creation_tokens, ?9)
+                 WHERE source_id = ?1 AND line = ?2 AND seq = ?3
+                   AND (?4 IS NOT NULL OR ?5 IS NOT NULL OR ?6 IS NOT NULL OR ?7 IS NOT NULL
+                        OR ?8 IS NOT NULL OR ?9 IS NOT NULL)",
+            )?;
+            for e in events {
+                let u = e.usage.unwrap_or_default();
+                let tok = |v: Option<u64>| v.map(int).transpose();
+                let (input, output) = (tok(u.input)?, tok(u.output)?);
+                let (cache_read, cache_creation) = (tok(u.cache_read)?, tok(u.cache_creation)?);
+                let inserted = insert.execute(params![
+                    source_id,
+                    e.harness,
+                    e.session_id,
+                    e.message_uuid,
+                    e.parent_uuid,
+                    int(e.line)?,
+                    e.seq,
+                    int(e.byte_offset)?,
+                    e.ts,
+                    e.cwd,
+                    e.git_branch,
+                    e.sidechain,
+                    e.kind.as_str(),
+                    e.tool_name,
+                    e.tool_id,
+                    e.is_error,
+                    e.text,
+                    e.agent_id,
+                    e.model,
+                    input,
+                    output,
+                    cache_read,
+                    cache_creation,
+                ])?;
+                if inserted == 0 {
+                    fill.execute(params![
+                        source_id,
+                        int(e.line)?,
+                        e.seq,
+                        e.agent_id,
+                        e.model,
+                        input,
+                        output,
+                        cache_read,
+                        cache_creation,
+                    ])?;
+                }
+                added += inserted as u64;
+            }
+        }
+        Ok(added)
+    }
+
     /// Archive segments of a source, in start order.
     ///
     /// # Errors
@@ -280,6 +359,51 @@ impl Store {
                     start: get_u64(r, 0)?,
                     end: get_u64(r, 1)?,
                     hash: r.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Per-session, per-agent aggregates of the stored events, ordered by
+    /// session, then the main agent first, then sub-agents by first event.
+    /// `session_id` limits it to one session.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn agent_traces(&self, session_id: Option<&str>) -> Result<Vec<AgentTrace>, StoreError> {
+        let opt = |r: &Row<'_>, i| -> rusqlite::Result<Option<u64>> {
+            r.get::<_, Option<i64>>(i)?
+                .map(|v| {
+                    u64::try_from(v).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(i, Type::Integer, Box::new(e))
+                    })
+                })
+                .transpose()
+        };
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT session_id, agent_id, count(*),
+                        coalesce(sum(kind = 'tool_call'), 0), coalesce(sum(is_error), 0),
+                        sum(input_tokens), sum(output_tokens), sum(cache_read_tokens),
+                        sum(cache_creation_tokens), min(ts), max(ts)
+                 FROM events WHERE ?1 IS NULL OR session_id = ?1
+                 GROUP BY session_id, agent_id
+                 ORDER BY session_id, agent_id IS NOT NULL, min(ts), agent_id",
+            )?
+            .query_map([session_id], |r| {
+                Ok(AgentTrace {
+                    session_id: r.get(0)?,
+                    agent_id: r.get(1)?,
+                    events: get_u64(r, 2)?,
+                    tool_calls: get_u64(r, 3)?,
+                    errors: get_u64(r, 4)?,
+                    input_tokens: opt(r, 5)?,
+                    output_tokens: opt(r, 6)?,
+                    cache_read_tokens: opt(r, 7)?,
+                    cache_creation_tokens: opt(r, 8)?,
+                    first_ts: r.get(9)?,
+                    last_ts: r.get(10)?,
                 })
             })?
             .collect::<Result<_, _>>()?)
@@ -358,6 +482,9 @@ mod tests {
             tool_id: None,
             is_error: false,
             text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
         }
     }
 
@@ -450,5 +577,73 @@ mod tests {
         for want in ["body", "ToolX", "/tmp/demo", "main", "/a", "s1"] {
             assert!(all.iter().any(|v| v == want), "{want}");
         }
+    }
+
+    fn traced(line: u64, agent: Option<&str>, input: Option<u64>) -> StoredEvent {
+        StoredEvent {
+            agent_id: agent.map(str::to_owned),
+            model: input.map(|_| "m1".to_owned()),
+            usage: input.map(|n| TokenUsage {
+                input: Some(n),
+                output: Some(n * 2),
+                cache_read: None,
+                cache_creation: Some(1),
+            }),
+            ts: Some(i64::try_from(line).unwrap() * 100),
+            ..event(line, 0, "x")
+        }
+    }
+
+    #[test]
+    fn replay_backfills_trace_without_duplicating() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.upsert_source("claude-code", "/a").unwrap();
+        let old = [event(1, 0, "a"), event(2, 0, "b")];
+        s.ingest_batch(id, &old, &cp(10), None, false).unwrap();
+        let t = s.agent_traces(None).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].agent_id.clone(), t[0].input_tokens), (None, None));
+
+        let new = [traced(1, Some("ag1"), Some(5)), traced(2, None, Some(7))];
+        let added = s.ingest_batch(id, &new, &cp(10), None, false).unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(s.event_count().unwrap(), 2);
+        let t = s.agent_traces(Some("s1")).unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].agent_id, None);
+        assert_eq!(t[0].input_tokens, Some(7));
+        assert_eq!(t[1].agent_id.as_deref(), Some("ag1"));
+        assert_eq!(t[1].output_tokens, Some(10));
+    }
+
+    #[test]
+    fn agent_traces_aggregate_per_agent() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.upsert_source("claude-code", "/a").unwrap();
+        let mut call = traced(3, Some("ag1"), None);
+        call.kind = StoredKind::ToolCall;
+        let mut err = traced(4, Some("ag1"), None);
+        err.kind = StoredKind::ToolResult;
+        err.is_error = true;
+        let evs = [
+            traced(1, None, Some(10)),
+            traced(2, Some("ag1"), Some(4)),
+            call,
+            err,
+            traced(5, None, None),
+        ];
+        s.ingest_batch(id, &evs, &cp(10), None, false).unwrap();
+        let t = s.agent_traces(None).unwrap();
+        assert_eq!(t.len(), 2);
+        let (main, sub) = (&t[0], &t[1]);
+        assert_eq!((main.agent_id.as_deref(), main.events), (None, 2));
+        assert_eq!(main.input_tokens, Some(10));
+        assert_eq!(main.cache_read_tokens, None);
+        assert_eq!(main.cache_creation_tokens, Some(1));
+        assert_eq!((main.first_ts, main.last_ts), (Some(100), Some(500)));
+        assert_eq!(sub.agent_id.as_deref(), Some("ag1"));
+        assert_eq!((sub.events, sub.tool_calls, sub.errors), (3, 1, 1));
+        assert_eq!(sub.input_tokens, Some(4));
+        assert!(s.agent_traces(Some("nope")).unwrap().is_empty());
     }
 }

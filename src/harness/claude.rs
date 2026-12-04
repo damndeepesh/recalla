@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    Event, EventKind, Harness, ParseStats, SessionFile, Sink, bump, count_newlines, is_jsonl,
-    parse_rfc3339_ms, real_entries, strip_spans,
+    Event, EventKind, Harness, ParseStats, SessionFile, Sink, TokenUsage, bump, count_newlines,
+    is_jsonl, parse_rfc3339_ms, real_entries, strip_spans,
 };
 
 const HARNESS_NAME: &str = "claude-code";
@@ -214,6 +214,7 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
         return;
     }
     let owned = |k: &str| str_of(rec, k).map(str::to_owned);
+    let message = rec.get("message");
     let template = Event {
         harness: HARNESS_NAME,
         session_id: owned("sessionId").unwrap_or_else(|| at.fallback_session.to_owned()),
@@ -228,6 +229,15 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
         sidechain: rec.get("isSidechain") == Some(&Value::Bool(true)),
         kind: EventKind::Summary,
         text: String::new(),
+        agent_id: owned("agentId").or_else(|| agent_from_path(at.path)),
+        model: message
+            .and_then(|m| str_of(m, "model"))
+            .filter(|_| rtype == "assistant")
+            .map(str::to_owned),
+        usage: message
+            .and_then(|m| m.get("usage"))
+            .filter(|_| rtype == "assistant")
+            .and_then(usage_of),
     };
     let mut sink = Sink {
         template,
@@ -246,6 +256,28 @@ fn handle_record(rec: &Value, at: &Position<'_>, events: &mut Vec<Event>, stats:
     } else if let Some(content) = content {
         push_content(&mut sink, content, rtype == "user");
     }
+}
+
+/// Sub-agent transcripts live at `<session>/subagents/agent-<id>.jsonl`.
+fn agent_from_path(path: &Path) -> Option<String> {
+    if !crate::select::is_subagent(path) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_string_lossy();
+    let id = stem.strip_prefix("agent-").unwrap_or(&stem);
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+/// `message.usage`; `None` when it carries no token counts at all.
+fn usage_of(usage: &Value) -> Option<TokenUsage> {
+    let n = |k: &str| usage.get(k).and_then(Value::as_u64);
+    let u = TokenUsage {
+        input: n("input_tokens"),
+        output: n("output_tokens"),
+        cache_read: n("cache_read_input_tokens"),
+        cache_creation: n("cache_creation_input_tokens"),
+    };
+    (u != TokenUsage::default()).then_some(u)
 }
 
 fn push_content(sink: &mut Sink<'_>, content: &Value, user: bool) {

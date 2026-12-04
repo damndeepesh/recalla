@@ -48,6 +48,9 @@ fn event(line: u64, kind: StoredKind, text: &str) -> StoredEvent {
         tool_id: None,
         is_error: false,
         text: text.into(),
+        agent_id: None,
+        model: None,
+        usage: None,
     }
 }
 

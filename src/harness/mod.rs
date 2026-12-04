@@ -13,6 +13,8 @@ pub mod claude;
 pub mod codex;
 pub mod opencode;
 
+pub use crate::store::TokenUsage;
+
 /// Largest text a stored event may carry. Ingest applies [`truncate_middle`]
 /// AFTER redaction; the harness emits full text so a cut can't split a secret.
 pub const MAX_EVENT_BYTES: usize = 32 * 1024;
@@ -55,6 +57,13 @@ pub struct Event {
     pub sidechain: bool,
     pub kind: EventKind,
     pub text: String,
+    /// Sub-agent that produced the event; `None` is the main agent.
+    pub agent_id: Option<String>,
+    /// Model that produced an assistant message, when the log records it.
+    pub model: Option<String>,
+    /// Token usage of the message this event came from. Only the FIRST event
+    /// of a record carries it, so summing events never double counts.
+    pub usage: Option<TokenUsage>,
 }
 
 /// A session log found on disk.
@@ -281,9 +290,11 @@ impl Sink<'_> {
         // Not truncated here: ingest redacts first, then truncates, so a cut
         // can never split a secret into fragments the redactor misses.
         self.stats.events += 1;
+        let usage = self.template.usage.take();
         self.events.push(Event {
             kind,
             text: text.to_owned(),
+            usage,
             ..self.template.clone()
         });
     }

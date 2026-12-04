@@ -243,6 +243,18 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE provenance ADD COLUMN extractor TEXT NOT NULL DEFAULT 'rules';",
     // v10: opt-in team sharing. NULL = private; otherwise when it was shared.
     "ALTER TABLE memories ADD COLUMN shared_at INTEGER;",
+    // v11: agent trace. Which agent (NULL = the main agent) produced an event,
+    // plus the model and per-message token usage. All nullable: rows from
+    // before v11 stay valid. Claude sources are reset to be re-read so the
+    // next ingest backfills them (events are matched by source+line+seq).
+    "ALTER TABLE events ADD COLUMN agent_id TEXT;
+    ALTER TABLE events ADD COLUMN model TEXT;
+    ALTER TABLE events ADD COLUMN input_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN output_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN cache_read_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN cache_creation_tokens INTEGER;
+    CREATE INDEX events_agent ON events (session_id, agent_id);
+    UPDATE sources SET identity = '' WHERE harness = 'claude-code';",
 ];
 
 /// Schema version this build produces.
@@ -598,5 +610,41 @@ mod tests {
             )
             .unwrap();
         assert_eq!(row, (5, 100, None, None, None, None));
+    }
+
+    #[test]
+    fn v10_events_survive_v11_with_null_trace_and_claude_sources_rescan() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 10).unwrap();
+        conn.execute(
+            "INSERT INTO sources (harness, path, identity, size, next_offset, updated_at)
+             VALUES ('claude-code', '/c', 'id', 1, 1, 0), ('codex', '/x', 'id', 1, 1, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO events (source_id, harness, session_id, line, seq, byte_offset,
+                 sidechain, kind, text) VALUES (1, 'claude-code', 's', 1, 0, 0, 0, 'user_text', 't')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(user_version(&conn), version());
+        let row: (Option<String>, Option<String>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT agent_id, model, input_tokens, cache_creation_tokens FROM events",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, None, None, None));
+        let ids: Vec<String> = conn
+            .prepare("SELECT identity FROM sources ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(ids, ["", "id"]);
     }
 }

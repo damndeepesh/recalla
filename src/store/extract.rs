@@ -293,6 +293,9 @@ mod tests {
             tool_id: Some("t1".into()),
             is_error: true,
             text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
         }
     }
 

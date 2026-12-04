@@ -276,6 +276,9 @@ fn handle_record(
         sidechain: false,
         kind: EventKind::Summary,
         text: String::new(),
+        agent_id: None,
+        model: None,
+        usage: None,
     };
     let mut sink = Sink {
         template,

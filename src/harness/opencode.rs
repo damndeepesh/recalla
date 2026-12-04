@@ -329,6 +329,9 @@ fn event_from(v: &Value, path: &Path, line: u64, byte_offset: u64) -> Option<Eve
         sidechain: v.get("sidechain").and_then(Value::as_bool).unwrap_or(false),
         kind,
         text,
+        agent_id: None,
+        model: None,
+        usage: None,
     })
 }
 

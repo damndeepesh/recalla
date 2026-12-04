@@ -567,6 +567,9 @@ mod tests {
             tool_id: None,
             is_error: false,
             text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
         }
     }
 
