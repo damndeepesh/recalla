@@ -19,6 +19,7 @@ use crate::model::{Memory, Scope};
 use crate::paths;
 use crate::store::{Store, StoreError};
 
+pub(crate) use rebuild::taint;
 pub use rebuild::{Dropped, RebuildError, RebuildReport, rebuild};
 
 /// Longest readable part of a project slug.

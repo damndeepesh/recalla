@@ -83,6 +83,7 @@ str_enum! {
         Backfill => "backfill",
         Capture => "capture",
         Remember => "remember",
+        Team => "team",
     }
 }
 
