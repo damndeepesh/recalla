@@ -818,6 +818,7 @@ fn session_agents_returns_the_tree() {
     ] {
         assert!(a[1].get(f).is_some(), "{f}");
     }
+    assert_eq!(d["injections"], json!([]));
     assert_eq!(api.err("/api/sessions/claude-code/nope/agents").0, 404);
     assert_eq!(api.get(&format!("{base}?x=1")).status, 200);
 }

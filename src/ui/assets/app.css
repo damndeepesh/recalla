@@ -2668,6 +2668,12 @@ dialog::backdrop {
   padding-top: var(--sp-1);
   padding-bottom: var(--sp-1);
 }
+.inj-marker summary {
+  cursor: pointer;
+}
+.inj-marker details[open] > summary {
+  margin-bottom: var(--sp-2);
+}
 .agent-node.has-errors {
   border-left-color: var(--err);
 }

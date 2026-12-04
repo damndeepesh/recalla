@@ -375,7 +375,8 @@ fn session_detail(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
     }))
 }
 
-/// The session's agent tree, depth-first; the main agent has a null `id`.
+/// The session's agent tree, depth-first (the main agent has a null `id`), and
+/// the context packs it received with their memories (`used` is true or null).
 fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
     let (harness, id) = (path_param(p, "harness")?, path_param(p, "session_id")?);
     let store = read_store(ctx)?;
@@ -405,7 +406,28 @@ fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
             })
         })
         .collect();
-    ok(&json!({ "agents": agents }))
+    let injections: Vec<Value> = store
+        .session_injections(id)?
+        .iter()
+        .map(|i| {
+            json!({
+                "id": i.id,
+                "at": i.at,
+                "via": i.via,
+                "est_tokens": i.est_tokens,
+                "candidate_count": i.candidate_count,
+                "candidate_tokens": i.candidate_tokens,
+                "by_window": i.by_window,
+                "memories": i.memories.iter().map(|m| json!({
+                    "uid": sanitize(&m.uid),
+                    "kind": m.kind.as_str(),
+                    "text": sanitize(&m.text),
+                    "used": m.used,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    ok(&json!({ "agents": agents, "injections": injections }))
 }
 
 /// A diagnose finding for the dashboard; log-derived text is sanitized.

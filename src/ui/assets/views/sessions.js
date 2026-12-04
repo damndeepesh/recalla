@@ -411,14 +411,54 @@ function agentRow(a) {
   );
 }
 
+// A pack on the timeline as a native <details>; `used` is true or null.
+function injectionMarker(i) {
+  const n = i.memories.length;
+  return h(
+    "li",
+    { class: "inj-marker" },
+    h(
+      "details",
+      null,
+      h(
+        "summary",
+        null,
+        `Recalla injected ${plural(n, "memory", "memories")}, ~${num(i.est_tokens)} tokens`,
+        " ",
+        h("span", { class: "muted small" }, `${VIA_LABEL[i.via] ?? i.via}${i.by_window ? " · by time" : ""}`),
+        " ",
+        time(i.at),
+      ),
+      h(
+        "ul",
+        { class: "side-list" },
+        i.memories.map((m) =>
+          h(
+            "li",
+            null,
+            h("div", { class: "cluster" }, kindDot(m.kind), h("span", { class: "muted small" }, m.used ? "used" : "unknown")),
+            h("a", { href: memoryHref(m.uid) }, m.text),
+          ),
+        ),
+      ),
+      h("a", { class: "small", href: packHref(i.id) }, "Pack"),
+    ),
+  );
+}
+
 function agentsPanel(harness, id, signal) {
   const body = h("div", { class: "card pad" }, loading("Loading agents"));
   const box = h("div", { hidden: true }, section("Agents", body));
   get(`/api/sessions/${enc(harness)}/${enc(id)}/agents`, null, signal)
     .then((d) => {
       // A lone main agent has nothing to show beyond the About card.
-      if (d.agents.length < 2) return;
-      body.replaceChildren(h("ul", { class: "side-list agent-tree", "aria-label": "Agents in this session" }, d.agents.map(agentRow)));
+      if (d.agents.length < 2 && !d.injections.length) return;
+      body.replaceChildren(
+        d.agents.length < 2 ? "" : h("ul", { class: "side-list agent-tree", "aria-label": "Agents in this session" }, d.agents.map(agentRow)),
+        d.injections.length
+          ? h("ul", { class: "side-list inj-timeline", "aria-label": "Context packs injected in this session" }, d.injections.map(injectionMarker))
+          : "",
+      );
       box.hidden = false;
     })
     .catch((e) => {

@@ -39,9 +39,10 @@ pub use relation::CONFLICTS;
 pub use schema::version as schema_version;
 pub use search::{Filter, Hit};
 pub use ui::{
-    AnchorView, Cursor, InjectionBrief, InjectionDetail, InjectionFilter, InjectionRow,
-    MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page, ProvenanceView,
-    SessionDetail, SessionEvent, SessionFilter, SessionRow, SourceRef, saved_pct,
+    AnchorView, Cursor, InjectedMemory, InjectionBrief, InjectionDetail, InjectionFilter,
+    InjectionRow, MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page,
+    ProvenanceView, SessionDetail, SessionEvent, SessionFilter, SessionInjection, SessionRow,
+    SourceRef, saved_pct,
 };
 
 /// Store failures.
