@@ -191,7 +191,7 @@ fn run(
 
     if args.dry_run {
         let shared = store.shared_docs().map_err(|e| e.to_string())?.len();
-        let gone = team::retract_candidates(store, repo).map_err(|e| e.to_string())?;
+        let gone = team::retract_candidates(store, repo, author).map_err(|e| e.to_string())?;
         let _ = writeln!(
             out,
             "dry run (no pull, no writes):\n  would import: up to {} team file(s) now in {TEAM_DIR}/ (more may arrive with the pull)\n  would export: up to {shared} shared memor{}\n  would remove: {} team file(s) for unshared memories\n  would then commit and push",
@@ -221,7 +221,7 @@ fn run(
     for s in &imp.skipped {
         let _ = writeln!(err, "skipped {}: {}", s.what, s.reason);
     }
-    let removed = team::retract(store, repo).map_err(|e| e.to_string())?;
+    let removed = team::retract(store, repo, author).map_err(|e| e.to_string())?;
     let exp = team::export(store, repo, author).map_err(|e| e.to_string())?;
     let _ = writeln!(
         out,

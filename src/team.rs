@@ -425,13 +425,34 @@ pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, 
     Ok(report)
 }
 
-/// Team files this machine wrote for memories that are no longer shared
-/// (unshared, archived or superseded). Files that came from teammates are
-/// never listed: memories that exist only through an import have no local provenance.
+/// Whether the team file at `path` was written by `author`. A teammate's file
+/// is never ours to retract, even when we hold a memory with identical text
+/// (common for procedures such as `make check`).
+fn written_by(path: &Path, author: &str) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(doc) = format::parse(&text) else {
+        return false;
+    };
+    let mine = redact(author).text;
+    matches!(
+        doc.memory.provenance.as_slice(),
+        [p] if p.origin == Origin::Team && p.harness.as_deref() == Some(&*mine)
+    )
+}
+
+/// Team files `author` wrote for memories that are no longer shared
+/// (unshared, archived or superseded). Files written by teammates are never
+/// listed, even when this machine holds a memory with the same text.
 ///
 /// # Errors
 /// Store failure.
-pub fn retract_candidates(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, TeamError> {
+pub fn retract_candidates(
+    store: &Store,
+    repo: &Path,
+    author: &str,
+) -> Result<Vec<PathBuf>, TeamError> {
     let mut ids: HashMap<String, Option<String>> = HashMap::new();
     let mut found = Vec::new();
     for doc in store.retractable_docs()? {
@@ -455,7 +476,7 @@ pub fn retract_candidates(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, Te
         let path = dir.join(format!("{uid}.md"));
         // Only regular files: never a symlink, never what one points to.
         let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
-        if regular && !found.contains(&path) {
+        if regular && written_by(&path, author) && !found.contains(&path) {
             found.push(path);
         }
     }
@@ -467,8 +488,8 @@ pub fn retract_candidates(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, Te
 ///
 /// # Errors
 /// Store or file-system failure.
-pub fn retract(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, TeamError> {
-    let files = retract_candidates(store, repo)?;
+pub fn retract(store: &Store, repo: &Path, author: &str) -> Result<Vec<PathBuf>, TeamError> {
+    let files = retract_candidates(store, repo, author)?;
     for f in &files {
         fs::remove_file(f).map_err(io_err(f))?;
     }
@@ -1101,9 +1122,37 @@ mod tests {
 
         // Retract never deletes a symlink or what it points to.
         alice.set_shared(&uid, false).unwrap();
-        assert!(retract(&alice, &shared3).unwrap().is_empty());
+        assert!(retract(&alice, &shared3, "A").unwrap().is_empty());
         assert!(path.symlink_metadata().is_ok() && victim.exists());
-        assert!(retract(&alice, &shared).unwrap().is_empty());
+        assert!(retract(&alice, &shared, "A").unwrap().is_empty());
+    }
+
+    #[test]
+    fn retract_only_removes_files_the_author_wrote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = repo_with_origin(tmp.path(), "a", "git@github.com:org/app.git");
+        let shared = tmp.path().join("shared");
+
+        // Alice shares a procedure and exports it.
+        let mut alice = Store::open_in_memory().unwrap();
+        let uid = share(&mut alice, &a, Kind::Procedure, "`make check`");
+        let path = export(&alice, &shared, "Alice").unwrap().written.remove(0);
+
+        // Bob independently holds the same text, never shared. His sync must
+        // not delete Alice's file.
+        let mut bob = Store::open_in_memory().unwrap();
+        let buid = share(&mut bob, &a, Kind::Procedure, "`make check`");
+        bob.set_shared(&buid, false).unwrap();
+        assert!(retract(&bob, &shared, "Bob").unwrap().is_empty());
+        assert!(path.exists());
+
+        // Alice unsharing her own memory does retract it.
+        alice.set_shared(&uid, false).unwrap();
+        assert_eq!(
+            retract(&alice, &shared, "Alice").unwrap(),
+            vec![path.clone()]
+        );
+        assert!(!path.exists());
     }
 
     #[cfg(unix)]
