@@ -145,6 +145,20 @@ If the database is lost or damaged, `recalla rebuild --from-mirror` restores the
 
 It checks before touching anything and refuses the whole rebuild if any file is malformed, was edited (its id no longer matches its text), contains unredacted secrets, control or invisible characters, or has out-of-range values. The dry run shows how many memories are global, how many belong to each project, and which memories in the database are missing from the mirror; removing those needs `--yes --allow-drop`. Format: [ARCHITECTURE.md](ARCHITECTURE.md#mirror-mirror-recalla-mirrorrebuild).
 
+## Team sync
+
+Share chosen memories through a git repo your team already has. No server; `sync` is the only command that touches the network, and only through `git`.
+
+```bash
+recalla share <id>                # opt in one decision/convention/gotcha/architecture memory
+recalla sync --repo ~/code/app    # pull, import teammates' memories, export yours, push (--dry-run first)
+recalla search "" --project app   # teammates' memories show as (team: author)
+recalla forget <id>               # archive a teammate memory you disagree with
+recalla unshare <id>              # stop sharing; the file is removed on the next sync
+```
+
+Projects match by git remote, so memories for a repo you have not cloned stay dormant. Files are redacted on both sides and never carry transcript paths. A teammate's memory text does enter your agent's context (labelled, archivable), and history keeps anything you later unshare. Details: [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) D-040.
+
 ## Dashboard
 
 `recalla ui` opens a local dashboard in your browser, served by the same single binary. Nothing to install and no build step.

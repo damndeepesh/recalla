@@ -291,3 +291,18 @@ Why: the human's own choice is the strongest decision signal in a session, and t
 Trust: the answer is the user's; the question and option text are the assistant's, so they are length-capped, the answer must match a question really asked, and event text is redacted at ingest and the final text is re-redacted after JSON decoding (option descriptions are decoded from the call input).
 Rejected: storing the whole Q/A transcript, an LLM to judge which are durable (default path stays offline), Codex/opencode equivalents (no such tool found).
 
+
+## D-040 Git-based team sync (2026-12-05)
+
+Context: teammates re-learn the same project facts in separate sessions. Syncing the mirror is not an option: project keys are absolute paths, files carry transcript pointers, and it holds personal preferences and unreviewed noise. A hosted tier was considered and rejected (docs/founder/team-recalla-2026-12-03.md).
+Decision:
+- Opt-in per memory: `recalla share|unshare <id>` (schema v10 `shared_at`). Only decision, convention, gotcha and architecture kinds; never preferences.
+- Portable project id = normalized `origin` remote (`github.com/org/app`). Import maps it to a local project whose remote matches; no match means the memory is stored under a dormant `team:<id>` key, never injected, and adopted when a checkout appears.
+- One file per memory (`recalla/<id>/<uid>.md`), content-derived uid, so merges rarely conflict and the same fact from two people is one file. Transcript fields (`source_path`, session, message ids) are stripped; `origin: team` and `author` (git `user.name`) are added.
+- `recalla sync --repo DIR [--dry-run]`: `git pull --rebase`, import, retract, export, commit, `git push`. A failed rebase is aborted and the conflicting files listed; nothing is auto-resolved. This is the only network use, and only through explicit `git`.
+- Threat model: teammate files are untrusted input. The portable id is strictly validated (no `:`, `\`, `@`, `..`, absolute paths; must round-trip through the normalizer), the directory slug must match the id in the file, writes refuse symlinks, and the `team:` namespace keeps a forged id from landing in a real project's scope. Redact on both sides: outgoing before write, incoming re-redacted and required to round-trip stable.
+- Packs include team memories automatically, labelled `(team: author)`; `why` shows author and date instead of a transcript; `doctor` and the UI badge show them.
+- Retract only your own files: `unshare` (or archive) removes a file you authored on the next sync, never someone else's. Removal upstream leaves the local memory active; archive it yourself with `forget`.
+Why: git is already the team's shared, auditable, access-controlled store, so no server, account or new trust boundary is needed.
+Rejected: hosted sync or tier, syncing the whole mirror, auto-sharing by kind, confirm-before-inject (friction; the label and `forget` are enough), deleting local memories when upstream removes a file, auto-resolving conflicts.
+Known residual risks: the symlink/path check-then-write is not atomic (a local attacker racing the checkout could win); a teammate's memory text enters your agent's context (labelled, archivable, but still text you did not write). `unshare` only retracts going forward; git history keeps the old file.
