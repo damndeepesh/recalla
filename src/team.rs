@@ -20,6 +20,12 @@ use crate::store::{FullMemory, Store, StoreError};
 
 /// Directory under the shared repo that holds team files.
 pub const TEAM_DIR: &str = "recalla";
+/// Prefix of the project key a team memory is stored under while no local
+/// checkout matches its portable id. Local keys are absolute paths, so a
+/// dormant key can never collide with (or be injected into) a local project.
+pub const DORMANT_PREFIX: &str = "team:";
+/// Reason reported for a symlink found among team files.
+const SYMLINK: &str = "symlink (not followed)";
 /// Longest echoed parse message in a report.
 const MSG_MAX: usize = 120;
 
@@ -71,13 +77,34 @@ pub fn portable_id(dir: &Path) -> Option<String> {
 }
 
 /// The local project key (an absolute path) whose repository matches the
-/// portable `id`, among `known` project keys. First match in order wins.
+/// portable `id`, among `known` project keys. First match in order wins;
+/// non-absolute keys (dormant team keys included) never match.
 #[must_use]
 pub fn local_project_for<'a>(id: &str, known: &'a [String]) -> Option<&'a str> {
     known
         .iter()
+        .filter(|k| Path::new(k).is_absolute())
         .find(|k| portable_id(Path::new(k)).as_deref() == Some(id))
         .map(String::as_str)
+}
+
+/// Whether `id` is exactly what [`normalize_remote`] produces for a remote:
+/// `host/path`, lowercase, printable ASCII, no `:`, `\`, `.`/`..` segments.
+#[must_use]
+pub fn is_portable_id(id: &str) -> bool {
+    id.bytes()
+        .all(|b| b.is_ascii_graphic() && !matches!(b, b':' | b'\\' | b'@'))
+        && !id.starts_with('/')
+        && id
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+        && normalize_remote(&format!("https://{id}")).as_deref() == Some(id)
+}
+
+/// Project key for a team memory whose portable id has no local checkout.
+#[must_use]
+pub fn dormant_key(id: &str) -> String {
+    format!("{DORMANT_PREFIX}{id}")
 }
 
 /// Why a team operation failed as a whole (single bad files are reported, not
@@ -147,6 +174,97 @@ fn skip(what: impl Into<String>, reason: impl Into<String>) -> Skipped {
         what: what.into(),
         reason: reason.into(),
     }
+}
+
+fn shown(path: &Path) -> String {
+    one_line(&path.display().to_string(), 200)
+}
+
+/// State of `<repo>/recalla/<slug>`.
+enum TeamDir {
+    /// A real directory (no symlink at either level) inside `repo`.
+    Ready(PathBuf),
+    /// Not there (and not asked to create it).
+    Missing,
+    Refused(&'static str),
+}
+
+/// Checks `<repo>/recalla/<slug>` level by level without following symlinks,
+/// creating missing levels when `create`, and confirms it resolves inside
+/// the canonical `repo`.
+fn team_dir(repo: &Path, slug: &str, create: bool) -> Result<TeamDir, TeamError> {
+    if create {
+        fs::create_dir_all(repo).map_err(io_err(repo))?;
+    }
+    let base = match repo.canonicalize() {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(TeamDir::Missing),
+        Err(e) => return Err(io_err(repo)(e)),
+    };
+    let mut dir = repo.to_owned();
+    for part in [TEAM_DIR, slug] {
+        dir.push(part);
+        match fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Ok(TeamDir::Refused(
+                    "team directory is a symlink (not followed)",
+                ));
+            }
+            Ok(m) if !m.is_dir() => {
+                return Ok(TeamDir::Refused("team directory is not a directory"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+                fs::create_dir(&dir).map_err(io_err(&dir))?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(TeamDir::Missing),
+            Err(e) => return Err(io_err(&dir)(e)),
+        }
+    }
+    let real = dir.canonicalize().map_err(io_err(&dir))?;
+    Ok(if real.starts_with(&base) {
+        TeamDir::Ready(dir)
+    } else {
+        TeamDir::Refused("team directory resolves outside the repository")
+    })
+}
+
+/// Every `.md` file under `<repo>/recalla/`, sorted, never following a
+/// symlink: symlinks (including a symlinked `recalla/`) are reported instead.
+///
+/// # Errors
+/// Any I/O failure except `recalla/` not existing (that gives empty lists).
+pub fn team_files(repo: &Path) -> io::Result<(Vec<PathBuf>, Vec<Skipped>)> {
+    let root = repo.join(TEAM_DIR);
+    let (mut files, mut skipped) = (Vec::new(), Vec::new());
+    match fs::symlink_metadata(&root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((files, skipped)),
+        Err(e) => return Err(e),
+        Ok(m) if m.file_type().is_symlink() => {
+            skipped.push(skip(shown(&root), SYMLINK));
+            return Ok((files, skipped));
+        }
+        Ok(m) if !m.is_dir() => return Ok((files, skipped)),
+        Ok(_) => {}
+    }
+    let mut stack = vec![root];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_symlink() {
+                skipped.push(skip(shown(&path), SYMLINK));
+            } else if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "md") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    skipped.sort_by(|a, b| a.what.cmp(&b.what));
+    Ok((files, skipped))
 }
 
 /// A repo-relative anchor path: absolute paths under the project are made
@@ -238,6 +356,7 @@ fn team_doc(
 pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, TeamError> {
     let mut report = ExportReport::default();
     let mut ids: HashMap<String, Option<String>> = HashMap::new();
+    let mut dirs: HashMap<String, Result<PathBuf, &'static str>> = HashMap::new();
     for (doc, at) in store.shared_docs()? {
         let m = &doc.memory;
         let uid8 = m.uid.chars().take(8).collect::<String>();
@@ -263,15 +382,42 @@ pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, 
                 continue;
             }
         };
-        let dir = repo.join(TEAM_DIR).join(mirror::project_slug(&pid));
+        let dir = if let Some(d) = dirs.get(&pid) {
+            d.clone()
+        } else {
+            let d = match team_dir(repo, &mirror::project_slug(&pid), true)? {
+                TeamDir::Ready(d) => Ok(d),
+                TeamDir::Refused(why) => Err(why),
+                TeamDir::Missing => Err("team directory could not be created"),
+            };
+            dirs.insert(pid.clone(), d.clone());
+            d
+        };
+        let dir = match dir {
+            Ok(d) => d,
+            Err(why) => {
+                report.skipped.push(skip(uid8, why));
+                continue;
+            }
+        };
         let path = dir.join(format!("{}.md", team.memory.uid));
         let body = format::render(&team);
-        if fs::read_to_string(&path).is_ok_and(|old| old == body) {
-            report.unchanged += 1;
-            continue;
+        match fs::symlink_metadata(&path) {
+            Ok(m) if !m.file_type().is_file() => {
+                report
+                    .skipped
+                    .push(skip(uid8, "team file is a symlink or not a regular file"));
+                continue;
+            }
+            Ok(_) if fs::read_to_string(&path).is_ok_and(|old| old == body) => {
+                report.unchanged += 1;
+                continue;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(&path)(e)),
         }
-        fs::create_dir_all(&dir).map_err(io_err(&dir))?;
-        fs::write(&path, body).map_err(io_err(&path))?;
+        mirror::replace_file(&path, body.as_bytes(), true).map_err(io_err(&path))?;
         report.written.push(path);
     }
     Ok(report)
@@ -301,11 +447,13 @@ pub fn retract_candidates(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, Te
             &Scope::Project(pid.clone()),
             &team_text(&m.text, key),
         );
-        let path = repo
-            .join(TEAM_DIR)
-            .join(mirror::project_slug(&pid))
-            .join(format!("{uid}.md"));
-        if path.is_file() && !found.contains(&path) {
+        let TeamDir::Ready(dir) = team_dir(repo, &mirror::project_slug(&pid), false)? else {
+            continue;
+        };
+        let path = dir.join(format!("{uid}.md"));
+        // Only regular files: never a symlink, never what one points to.
+        let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file());
+        if regular && !found.contains(&path) {
             found.push(path);
         }
     }
@@ -326,10 +474,16 @@ pub fn retract(store: &Store, repo: &Path) -> Result<Vec<PathBuf>, TeamError> {
 }
 
 /// Why a parsed team file is refused, as a message that never echoes content.
-fn check_team_file(doc: &FullMemory) -> Option<&'static str> {
+/// `dir_name` is the name of the `recalla/` subdirectory the file sits in.
+fn check_team_file(doc: &FullMemory, dir_name: Option<&str>) -> Option<&'static str> {
     let m = &doc.memory;
-    if !matches!(m.scope, Scope::Project(_)) {
-        Some("team files must be project-scoped")
+    let Scope::Project(pid) = &m.scope else {
+        return Some("team files must be project-scoped");
+    };
+    if !is_portable_id(pid) {
+        Some("project is not a portable repository id")
+    } else if dir_name != Some(mirror::project_slug(pid).as_str()) {
+        Some("file is not in its project's directory")
     } else if !matches!(
         m.kind,
         Kind::Decision | Kind::Fact | Kind::Procedure | Kind::Gotcha
@@ -359,7 +513,8 @@ fn check_team_file(doc: &FullMemory) -> Option<&'static str> {
 /// verified like a mirror file (stable under `redact`, uid matches content);
 /// refused files are reported and skipped, the rest go in. The portable
 /// project id maps to a known local project; with no match the memory is
-/// kept dormant under the portable id. Existing memories (same uid) keep
+/// kept dormant under [`dormant_key`]. Symlinks are never followed (reported
+/// as skipped). Existing memories (same uid) keep
 /// their `seen_count` and `updated_at`; they only gain the team provenance
 /// entry. Nothing is ever deleted.
 ///
@@ -368,13 +523,20 @@ fn check_team_file(doc: &FullMemory) -> Option<&'static str> {
 pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError> {
     let mut report = ImportReport::default();
     let root = repo.join(TEAM_DIR);
-    if !root.is_dir() {
+    let (paths, links) = team_files(repo).map_err(io_err(&root))?;
+    report.skipped = links;
+    if paths.is_empty() {
         return Ok(report);
     }
     let known = store.project_keys()?;
     let mut mapped: HashMap<String, Option<String>> = HashMap::new();
-    for path in mirror::md_files(&root).map_err(io_err(&root))? {
-        let name = one_line(&path.display().to_string(), 200);
+    for path in paths {
+        let name = shown(&path);
+        let dir_name = path
+            .parent()
+            .filter(|p| p.parent() == Some(root.as_path()))
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str());
         let parsed = fs::read_to_string(&path)
             .map_err(|e| format!("unreadable: {:?}", e.kind()))
             .and_then(|t| format::parse(&t).map_err(|e| one_line(&e.to_string(), MSG_MAX)));
@@ -385,7 +547,7 @@ pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError>
                 continue;
             }
         };
-        if let Some(why) = check_team_file(&doc) {
+        if let Some(why) = check_team_file(&doc, dir_name) {
             report.skipped.push(skip(name, why));
             continue;
         }
@@ -400,7 +562,7 @@ pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError>
         let new = NewMemory {
             kind: m.kind,
             text: m.text.clone(),
-            scope: Scope::Project(local.clone().unwrap_or_else(|| pid.clone())),
+            scope: Scope::Project(local.clone().unwrap_or_else(|| dormant_key(pid))),
             confidence: m.confidence,
             importance: m.importance,
         };
@@ -604,7 +766,7 @@ mod tests {
         let mut bob = Store::open_in_memory().unwrap();
         let r = import(&mut bob, &shared).unwrap();
         assert_eq!((r.imported, r.dormant), (0, 1));
-        assert_eq!(bob.project_keys().unwrap(), vec!["github.com/org/app"]);
+        assert_eq!(bob.project_keys().unwrap(), vec!["team:github.com/org/app"]);
     }
 
     #[test]
@@ -675,5 +837,196 @@ mod tests {
             import(&mut bob, &tmp.path().join("empty")).unwrap(),
             ImportReport::default()
         );
+    }
+
+    // ---- hostile team files ----
+
+    /// A team file as Alice exported it, re-scoped to `pid` (uid recomputed
+    /// so only the project checks can refuse it).
+    fn crafted(pid: &str) -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        let a = repo_with_origin(tmp, "src", "git@github.com:org/app.git");
+        let mut alice = Store::open_in_memory().unwrap();
+        share(&mut alice, &a, Kind::Decision, "Always run the linter");
+        let out = tmp.join("crafted-out");
+        let rep = export(&alice, &out, "A").unwrap();
+        let mut doc = format::parse(&std::fs::read_to_string(&rep.written[0]).unwrap()).unwrap();
+        doc.memory.scope = Scope::Project(pid.to_owned());
+        doc.memory.uid = model::uid(doc.memory.kind, &doc.memory.scope, &doc.memory.text);
+        format::render(&doc)
+    }
+
+    fn place(repo: &Path, dir: &str, body: &str) -> PathBuf {
+        let d = repo.join(TEAM_DIR).join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("m.md");
+        std::fs::write(&f, body).unwrap();
+        f
+    }
+
+    #[test]
+    fn portable_ids_are_strict() {
+        assert!(is_portable_id("github.com/org/app"));
+        for bad in [
+            "",
+            "/home/bob/app",
+            "github.com",
+            "GitHub.com/org/app",
+            "github.com/org/../x",
+            "github.com/./app",
+            "host:22/org/app",
+            "github.com/org\\app",
+            "user@github.com/org/app",
+            "github.com/org/app.git",
+            "github.com/org/app/",
+            "github.com/org app",
+            "team:github.com/org/app",
+        ] {
+            assert!(!is_portable_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hostile_project_ids_never_reach_a_local_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bob = Store::open_in_memory().unwrap();
+        let local = tmp.path().join("bob-app");
+        std::fs::create_dir_all(&local).unwrap();
+        share(&mut bob, &local, Kind::Fact, "bob's own");
+        let local_key = local.to_string_lossy().into_owned();
+        let shared = tmp.path().join("shared");
+        for (i, pid) in [
+            local_key.as_str(),
+            "github.com/org/../x",
+            "github.com/a:b/c",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body = crafted(pid);
+            // In the slug dir its own project would get.
+            place(&shared, &mirror::project_slug(pid), &body);
+            let r = import(&mut bob, &shared).unwrap();
+            assert_eq!((r.imported, r.dormant, r.existing), (0, 0, 0), "{i}: {r:?}");
+            assert!(
+                r.skipped.iter().any(|s| s.reason.contains("portable")),
+                "{r:?}"
+            );
+            std::fs::remove_dir_all(&shared).unwrap();
+        }
+        assert_eq!(bob.project_keys().unwrap(), vec![local_key]);
+    }
+
+    #[test]
+    fn files_outside_their_project_dir_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path().join("shared");
+        let body = crafted("github.com/org/app");
+        let wrong = mirror::project_slug("github.com/org/other");
+        place(&shared, &wrong, &body);
+        std::fs::write(shared.join(TEAM_DIR).join("root.md"), &body).unwrap();
+        place(
+            &shared,
+            &format!("{}/nested", mirror::project_slug("github.com/org/app")),
+            &body,
+        );
+        let mut bob = Store::open_in_memory().unwrap();
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!((r.imported, r.dormant), (0, 0), "{r:?}");
+        assert_eq!(r.skipped.len(), 3, "{r:?}");
+        assert!(
+            r.skipped
+                .iter()
+                .all(|s| s.reason.contains("its project's directory"))
+        );
+        // The right place works, and stays dormant under a non-local key.
+        place(&shared, &mirror::project_slug("github.com/org/app"), &body);
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!(r.dormant, 1, "{r:?}");
+        assert!(
+            bob.project_keys()
+                .unwrap()
+                .iter()
+                .all(|k| k.starts_with(DORMANT_PREFIX))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_never_writes_through_symlinks() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let a = repo_with_origin(tmp.path(), "a", "git@github.com:org/app.git");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let mut alice = Store::open_in_memory().unwrap();
+        let uid = share(&mut alice, &a, Kind::Decision, "Prefer small PRs");
+        let slug = mirror::project_slug("github.com/org/app");
+
+        // Symlinked slug dir pointing outside the repo.
+        let shared = tmp.path().join("shared");
+        std::fs::create_dir_all(shared.join(TEAM_DIR)).unwrap();
+        symlink(&outside, shared.join(TEAM_DIR).join(&slug)).unwrap();
+        let rep = export(&alice, &shared, "A").unwrap();
+        assert!(rep.written.is_empty(), "{rep:?}");
+        assert!(rep.skipped[0].reason.contains("symlink"), "{rep:?}");
+        // Symlinked `recalla/` itself.
+        let shared2 = tmp.path().join("shared2");
+        std::fs::create_dir_all(&shared2).unwrap();
+        symlink(&outside, shared2.join(TEAM_DIR)).unwrap();
+        let rep = export(&alice, &shared2, "A").unwrap();
+        assert!(rep.written.is_empty() && rep.skipped[0].reason.contains("symlink"));
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+
+        // Symlinked target file: refused, the target is left alone.
+        let shared3 = tmp.path().join("shared3");
+        let path = export(&alice, &shared3, "A").unwrap().written.remove(0);
+        let victim = outside.join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        symlink(&victim, &path).unwrap();
+        let rep = export(&alice, &shared3, "A").unwrap();
+        assert!(rep.written.is_empty() && rep.skipped[0].reason.contains("symlink"));
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+
+        // Retract never deletes a symlink or what it points to.
+        alice.set_shared(&uid, false).unwrap();
+        assert!(retract(&alice, &shared3).unwrap().is_empty());
+        assert!(path.symlink_metadata().is_ok() && victim.exists());
+        assert!(retract(&alice, &shared).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_skips_symlinks() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let body = crafted("github.com/org/app");
+        let slug = mirror::project_slug("github.com/org/app");
+        let outside = tmp.path().join("outside");
+        let real = place(&outside, &slug, &body);
+
+        // Symlinked file inside a real slug dir.
+        let shared = tmp.path().join("shared");
+        let dir = shared.join(TEAM_DIR).join(&slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        symlink(&real, dir.join("link.md")).unwrap();
+        let mut bob = Store::open_in_memory().unwrap();
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
+        assert_eq!(r.skipped[0].reason, SYMLINK);
+
+        // Symlinked slug dir and symlinked `recalla/`.
+        std::fs::remove_dir_all(&dir).unwrap();
+        symlink(real.parent().unwrap(), &dir).unwrap();
+        let r = import(&mut bob, &shared).unwrap();
+        assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
+        let shared2 = tmp.path().join("shared2");
+        std::fs::create_dir_all(&shared2).unwrap();
+        symlink(outside.join(TEAM_DIR), shared2.join(TEAM_DIR)).unwrap();
+        let r = import(&mut bob, &shared2).unwrap();
+        assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
+        assert!(bob.project_keys().unwrap().is_empty());
     }
 }

@@ -103,7 +103,7 @@ fn unrelated_changes(status: &str) -> Vec<String> {
 }
 
 fn count_files(repo: &Path) -> usize {
-    crate::mirror::md_files(&repo.join(TEAM_DIR)).map_or(0, |f| f.len())
+    team::team_files(repo).map_or(0, |(f, _)| f.len())
 }
 
 /// Brings the repo up to date. `Ok(false)` means the rebase failed and was
