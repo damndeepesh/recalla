@@ -1,9 +1,9 @@
 updated: 2026-12-05
 milestone: v0.4 (dev)
-branch: feature/team-sync
-task: "team-sync: owner said go 2026-12-04, decision = shared memories enter packs automatically, labelled, archivable. Steps 1-3 done (shared_at, portable id, team export/import in src/team.rs); step 4 recalla sync done (src/sync_cmd.rs); security findings on team.rs (scope injection, symlink write) being fixed before step 5"
+branch: dev
+task: "team-sync and agent-trace merged into dev (local, not pushed). Next: v0.4.0 release decision"
 plan: .agent/plans/team-sync.md
-status: in_progress
+status: done
 done:
   - "2026-12-05 limit-fix round DONE: team-sync 935783f (21 e2e share/sync checks -> 109; retract bug fixed: only files this author wrote). agent-trace 7b53b86 rebased on it (schema v12 msg_id dedupe, via split session-start/file-recall, Codex+OpenCode tokens, nested-tree fix); both make check + e2e 109/109 green. Awaiting owner: merge to dev. (old note:) (a) e2e share/sync checks on feature/team-sync main tree (builder running); (b) agent-trace worktree: Codex+OpenCode token capture built (uncommitted, verified read-only on real data), msg_id dedupe v12 + via split + nested-tree real-data check by second builder (running). Do not commit worktree until both finish and make check is green"
   - "2026-12-05 team-sync steps 1-6 done on feature/team-sync (last e0fdf60): share/sync/team labels/why/doctor/UI badge, security-fixed (scope injection, symlinks), security-reviewed clean, make check + e2e 88/88. Awaiting owner: merge to dev"
