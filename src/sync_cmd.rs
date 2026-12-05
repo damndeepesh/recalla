@@ -21,6 +21,9 @@ const USAGE: u8 = 2;
 pub struct Args {
     pub repo: PathBuf,
     pub dry_run: bool,
+    /// Portable project ids the user approved for import (see `team::allow`).
+    /// Projects the user shares from are approved implicitly.
+    pub allowed: Vec<String>,
 }
 
 /// Result of one git invocation.
@@ -209,7 +212,9 @@ fn run(
         return Ok(SOME_FAILED);
     }
 
-    let imp = team::import(store, repo).map_err(|e| e.to_string())?;
+    let mut allowed: std::collections::BTreeSet<String> = args.allowed.iter().cloned().collect();
+    allowed.extend(team::shared_pids(store).map_err(|e| e.to_string())?);
+    let imp = team::import(store, repo, &allowed).map_err(|e| e.to_string())?;
     let _ = writeln!(
         out,
         "imported {} new, {} dormant, {} already known",
@@ -217,6 +222,13 @@ fn run(
     );
     if imp.adopted > 0 {
         let _ = writeln!(out, "adopted {} dormant into a local project", imp.adopted);
+    }
+    for id in &imp.held {
+        let _ = writeln!(
+            err,
+            "held {id}: matches a local checkout but is not approved; \
+             run `recalla sync --repo <dir> --allow {id}` to accept its team memories"
+        );
     }
     for s in &imp.skipped {
         let _ = writeln!(err, "skipped {}: {}", s.what, s.reason);

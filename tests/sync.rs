@@ -12,6 +12,7 @@ use recalla::store::Store;
 use recalla::sync_cmd::{self, Args, SystemGit};
 
 const REMOTE: &str = "git@github.com:org/app.git";
+const REMOTE_ID: &str = "github.com/org/app";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
@@ -34,6 +35,8 @@ struct Person {
     /// Their clone of the team repo.
     team: PathBuf,
     store: Store,
+    /// Project ids this person approved for import.
+    allowed: Vec<String>,
 }
 
 fn person(root: &Path, name: &str, bare: &Path) -> Person {
@@ -65,6 +68,7 @@ fn person(root: &Path, name: &str, bare: &Path) -> Person {
         project,
         team,
         store,
+        allowed: vec![REMOTE_ID.to_owned()],
     }
 }
 
@@ -88,6 +92,7 @@ fn sync(p: &mut Person, dry_run: bool) -> (u8, String, String) {
     let args = Args {
         repo: p.team.clone(),
         dry_run,
+        allowed: p.allowed.clone(),
     };
     let code = sync_cmd::execute(
         &args,

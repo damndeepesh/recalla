@@ -377,9 +377,14 @@ echo x >"$T/tb/notes.txt"
 $B sync --repo "$T/tb" --data-dir "$T/db" >/dev/null 2>"$W/dirty.err"
 [ $? = 1 ] && grep -q notes.txt "$W/dirty.err"; ok "sync refuses a repo with unrelated dirty changes (exit 1)" $?
 rm "$T/tb/notes.txt"
-$B sync --repo "$T/tb" --data-dir "$T/db" >"$W/sb.out" 2>&1
-ok "sync from store B" $?
-grep -q 'imported 1 new' "$W/sb.out"; ok "B imported the team memory" $?
+$B sync --repo "$T/tb" --data-dir "$T/db" >"$W/sb0.out" 2>&1
+ok "sync from store B (project not approved yet)" $?
+grep -q 'held example.invalid/org/app' "$W/sb0.out" && grep -q '1 dormant' "$W/sb0.out"; ok "B holds the unapproved project's memory dormant" $?
+$B search widget --data-dir "$T/db" --project "$T/pb" | grep -q 'stop after three attempts'; [ $? != 0 ]; ok "held memory is not served for the local project" $?
+$B sync --repo "$T/tb" --data-dir "$T/db" --allow ../evil >/dev/null 2>&1; [ $? = 2 ]; ok "--allow rejects a non-portable id (exit 2)" $?
+$B sync --repo "$T/tb" --data-dir "$T/db" --allow example.invalid/org/app >"$W/sb.out" 2>&1
+ok "sync from store B with --allow" $?
+grep -q 'adopted 1' "$W/sb.out"; ok "B adopted the team memory once approved" $?
 $B search widget --data-dir "$T/db" | grep -q 'stop after three attempts'; ok "B search finds the shared decision" $?
 $B pack --data-dir "$T/db" --project "$T/pb" --query widget | grep -q '(team: '; ok "B pack labels it (team: ...)" $?
 BID=$(mid "$T/db" widget)

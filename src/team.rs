@@ -4,7 +4,7 @@
 //! Local project keys are absolute paths, which are meaningless elsewhere.
 //! The portable id is the normalized `origin` remote, e.g. `github.com/org/app`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -152,6 +152,9 @@ pub struct ImportReport {
     pub existing: usize,
     /// Dormant memories moved to a local project whose checkout appeared.
     pub adopted: usize,
+    /// Portable ids that match a local checkout but are not approved: their
+    /// memories stay dormant until `recalla sync --allow <id>`.
+    pub held: BTreeSet<String>,
     pub skipped: Vec<Skipped>,
 }
 
@@ -537,7 +540,11 @@ fn check_team_file(doc: &FullMemory, dir_name: Option<&str>) -> Option<&'static 
 /// the new scope (its uid depends on scope) and the dormant one is
 /// superseded; a memory already present locally just gains the team
 /// provenance. Idempotent: superseded memories are no longer dormant.
-fn adopt_dormant(store: &mut Store, known: &[String]) -> Result<usize, TeamError> {
+fn adopt_dormant(
+    store: &mut Store,
+    known: &[String],
+    allowed: &BTreeSet<String>,
+) -> Result<usize, TeamError> {
     let mut adopted = 0;
     let mut cache: HashMap<String, Option<String>> = HashMap::new();
     for doc in store.dormant_docs()? {
@@ -550,7 +557,7 @@ fn adopt_dormant(store: &mut Store, known: &[String]) -> Result<usize, TeamError
         };
         let Some(local) = cache
             .entry(pid.to_owned())
-            .or_insert_with(|| local_project_for(pid, known).map(str::to_owned))
+            .or_insert_with(|| approved_project(pid, known, allowed))
             .clone()
         else {
             continue;
@@ -571,6 +578,66 @@ fn adopt_dormant(store: &mut Store, known: &[String]) -> Result<usize, TeamError
     Ok(adopted)
 }
 
+/// The local project for `pid`, only if the user approved that id. A team
+/// repo is untrusted input: without this, a contributor could aim memories at
+/// any project you happen to have checked out.
+fn approved_project(pid: &str, known: &[String], allowed: &BTreeSet<String>) -> Option<String> {
+    if allowed.contains(pid) {
+        local_project_for(pid, known).map(str::to_owned)
+    } else {
+        None
+    }
+}
+
+/// Portable ids of the projects this user shares memories from. Sharing from
+/// a project is itself the approval to receive its team memories.
+///
+/// # Errors
+/// Store failure.
+pub fn shared_pids(store: &Store) -> Result<BTreeSet<String>, TeamError> {
+    let mut out = BTreeSet::new();
+    for (doc, _) in store.shared_docs()? {
+        if let Scope::Project(key) = &doc.memory.scope {
+            out.extend(portable_id(Path::new(key)));
+        }
+    }
+    Ok(out)
+}
+
+const ALLOW_FILE: &str = "team-allow.txt";
+
+/// Approved portable ids stored in `data_dir` (one per line; invalid or
+/// missing lines are ignored).
+#[must_use]
+pub fn load_allowed(data_dir: &Path) -> Vec<String> {
+    fs::read_to_string(data_dir.join(ALLOW_FILE))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| is_portable_id(l))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Approves `id` for team import.
+///
+/// # Errors
+/// `id` is not a portable id, or the file cannot be written.
+pub fn allow(data_dir: &Path, id: &str) -> Result<(), String> {
+    if !is_portable_id(id) {
+        return Err(format!(
+            "{id:?} is not a portable project id (host/org/repo)"
+        ));
+    }
+    let mut ids = load_allowed(data_dir);
+    if !ids.iter().any(|i| i == id) {
+        ids.push(id.to_owned());
+    }
+    let path = data_dir.join(ALLOW_FILE);
+    mirror::replace_file(&path, (ids.join("\n") + "\n").as_bytes(), false)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// Imports every team file under `<repo>/recalla/`. Each file is parsed and
 /// verified like a mirror file (stable under `redact`, uid matches content);
 /// refused files are reported and skipped, the rest go in. The portable
@@ -583,13 +650,17 @@ fn adopt_dormant(store: &mut Store, known: &[String]) -> Result<usize, TeamError
 ///
 /// # Errors
 /// Store or file-system failure.
-pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError> {
+pub fn import(
+    store: &mut Store,
+    repo: &Path,
+    allowed: &BTreeSet<String>,
+) -> Result<ImportReport, TeamError> {
     let mut report = ImportReport::default();
     let root = repo.join(TEAM_DIR);
     let (paths, links) = team_files(repo).map_err(io_err(&root))?;
     report.skipped = links;
     let known = store.project_keys()?;
-    report.adopted = adopt_dormant(store, &known)?;
+    report.adopted = adopt_dormant(store, &known, allowed)?;
     if paths.is_empty() {
         return Ok(report);
     }
@@ -621,8 +692,11 @@ pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError>
         };
         let local = mapped
             .entry(pid.clone())
-            .or_insert_with(|| local_project_for(pid, &known).map(str::to_owned))
+            .or_insert_with(|| approved_project(pid, &known, allowed))
             .clone();
+        if local.is_none() && local_project_for(pid, &known).is_some() {
+            report.held.insert(pid.clone());
+        }
         let new = NewMemory {
             kind: m.kind,
             text: m.text.clone(),
@@ -644,6 +718,10 @@ pub fn import(store: &mut Store, repo: &Path) -> Result<ImportReport, TeamError>
 
 #[cfg(test)]
 mod tests {
+    fn approved() -> BTreeSet<String> {
+        BTreeSet::from(["github.com/org/app".to_owned()])
+    }
+
     use super::*;
 
     #[test]
@@ -786,7 +864,7 @@ mod tests {
         let mut bob = Store::open_in_memory().unwrap();
         // Bob knows his checkout through an unrelated memory.
         share(&mut bob, &b, Kind::Gotcha, "bob's own");
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.imported, r.dormant, r.existing), (1, 0, 0), "{r:?}");
         let key = b.to_string_lossy().into_owned();
         let local = model::uid(
@@ -806,7 +884,7 @@ mod tests {
         // Idempotent; local counters are not clobbered.
         bob.set_clock(Box::new(|| 9_999));
         let before = bob.get(&local).unwrap().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.imported, r.dormant, r.existing), (0, 0, 1));
         let after = bob.get(&local).unwrap().unwrap();
         assert_eq!(
@@ -828,9 +906,46 @@ mod tests {
         share(&mut alice, &a, Kind::Procedure, "Run make check first");
         export(&alice, &shared, "A").unwrap();
         let mut bob = Store::open_in_memory().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.imported, r.dormant), (0, 1));
         assert_eq!(bob.project_keys().unwrap(), vec!["team:github.com/org/app"]);
+    }
+
+    #[test]
+    fn unapproved_project_stays_dormant_until_allowed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = repo_with_origin(tmp.path(), "a", "git@github.com:org/app.git");
+        let b = repo_with_origin(tmp.path(), "b", "git@github.com:org/app.git");
+        let shared = tmp.path().join("shared");
+        let mut alice = Store::open_in_memory().unwrap();
+        share(&mut alice, &a, Kind::Decision, "We use sqlite for storage");
+        export(&alice, &shared, "A").unwrap();
+        let mut bob = Store::open_in_memory().unwrap();
+        let own = NewMemory {
+            kind: Kind::Fact,
+            text: "bob local note".into(),
+            scope: Scope::Project(b.to_string_lossy().into_owned()),
+            confidence: 0.9,
+            importance: 2,
+        };
+        bob.insert(&own, &Provenance::new(Origin::Remember))
+            .unwrap();
+        let none = BTreeSet::new();
+        let r = import(&mut bob, &shared, &none).unwrap();
+        assert_eq!((r.imported, r.dormant), (0, 1));
+        assert_eq!(r.held, BTreeSet::from(["github.com/org/app".to_owned()]));
+        // Approving later adopts the dormant memory into the local project.
+        let r = import(&mut bob, &shared, &approved()).unwrap();
+        assert_eq!((r.adopted, r.held.len()), (1, 0));
+    }
+
+    #[test]
+    fn allow_file_round_trips_and_rejects_bad_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        allow(tmp.path(), "github.com/org/app").unwrap();
+        allow(tmp.path(), "github.com/org/app").unwrap();
+        assert!(allow(tmp.path(), "../etc/passwd").is_err());
+        assert_eq!(load_allowed(tmp.path()), vec!["github.com/org/app"]);
     }
 
     #[test]
@@ -851,7 +966,12 @@ mod tests {
             assert!(!std::fs::read_to_string(f).unwrap().contains(&secret));
         }
         let mut bob = Store::open_in_memory().unwrap();
-        assert!(import(&mut bob, &shared).unwrap().skipped.is_empty());
+        assert!(
+            import(&mut bob, &shared, &approved())
+                .unwrap()
+                .skipped
+                .is_empty()
+        );
     }
 
     #[test]
@@ -894,11 +1014,11 @@ mod tests {
         assert_eq!(files(&shared).len(), 5);
 
         let mut bob = Store::open_in_memory().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!(r.skipped.len(), 4, "{:?}", r.skipped);
         assert_eq!(r.dormant, 1);
         assert_eq!(
-            import(&mut bob, &tmp.path().join("empty")).unwrap(),
+            import(&mut bob, &tmp.path().join("empty"), &approved()).unwrap(),
             ImportReport::default()
         );
     }
@@ -917,7 +1037,7 @@ mod tests {
         export(&alice, &shared, "Alice").unwrap();
 
         let mut bob = Store::open_in_memory().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.dormant, r.adopted), (2, 0), "{r:?}");
         let dormant = dormant_key("github.com/org/app");
         let dormant_uid = model::uid(
@@ -939,7 +1059,7 @@ mod tests {
         bob.insert(&own, &Provenance::new(Origin::Remember))
             .unwrap();
 
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!(r.adopted, 2, "{r:?}");
         let moved = model::uid(
             Kind::Decision,
@@ -964,7 +1084,7 @@ mod tests {
         assert_eq!(live.len(), 2);
 
         // Idempotent.
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.adopted, r.imported, r.dormant), (0, 0, 0), "{r:?}");
         assert!(bob.dormant_docs().unwrap().is_empty());
     }
@@ -1037,7 +1157,7 @@ mod tests {
             let body = crafted(pid);
             // In the slug dir its own project would get.
             place(&shared, &mirror::project_slug(pid), &body);
-            let r = import(&mut bob, &shared).unwrap();
+            let r = import(&mut bob, &shared, &approved()).unwrap();
             assert_eq!((r.imported, r.dormant, r.existing), (0, 0, 0), "{i}: {r:?}");
             assert!(
                 r.skipped.iter().any(|s| s.reason.contains("portable")),
@@ -1062,7 +1182,7 @@ mod tests {
             &body,
         );
         let mut bob = Store::open_in_memory().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.imported, r.dormant), (0, 0), "{r:?}");
         assert_eq!(r.skipped.len(), 3, "{r:?}");
         assert!(
@@ -1072,7 +1192,7 @@ mod tests {
         );
         // The right place works, and stays dormant under a non-local key.
         place(&shared, &mirror::project_slug("github.com/org/app"), &body);
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!(r.dormant, 1, "{r:?}");
         assert!(
             bob.project_keys()
@@ -1171,19 +1291,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         symlink(&real, dir.join("link.md")).unwrap();
         let mut bob = Store::open_in_memory().unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
         assert_eq!(r.skipped[0].reason, SYMLINK);
 
         // Symlinked slug dir and symlinked `recalla/`.
         std::fs::remove_dir_all(&dir).unwrap();
         symlink(real.parent().unwrap(), &dir).unwrap();
-        let r = import(&mut bob, &shared).unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
         let shared2 = tmp.path().join("shared2");
         std::fs::create_dir_all(&shared2).unwrap();
         symlink(outside.join(TEAM_DIR), shared2.join(TEAM_DIR)).unwrap();
-        let r = import(&mut bob, &shared2).unwrap();
+        let r = import(&mut bob, &shared2, &approved()).unwrap();
         assert_eq!((r.dormant, r.skipped.len()), (0, 1), "{r:?}");
         assert!(bob.project_keys().unwrap().is_empty());
     }

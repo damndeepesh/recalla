@@ -425,6 +425,10 @@ enum Command {
         /// Show what would be imported and exported; change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Accept team memories for this project id (host/org/repo) when you
+        /// have it checked out. Projects you share from are accepted already.
+        #[arg(long, value_name = "ID")]
+        allow: Vec<String>,
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
     },
@@ -854,18 +858,28 @@ where
         Command::Sync {
             repo,
             dry_run,
+            allow,
             data_dir,
         } => {
             let data_dir = match resolve_data_dir(data_dir) {
                 Ok(d) => d,
                 Err(msg) => return emit(err, &msg, USAGE),
             };
+            for id in &allow {
+                if let Err(msg) = crate::team::allow(&data_dir, id) {
+                    return emit(err, &format!("error: {msg}\n"), USAGE);
+                }
+            }
             let mut store = match open_existing(&data_dir) {
                 Ok(s) => s,
                 Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
             };
             let author = crate::team::git_author(&repo);
-            let args = crate::sync_cmd::Args { repo, dry_run };
+            let args = crate::sync_cmd::Args {
+                repo,
+                dry_run,
+                allowed: crate::team::load_allowed(&data_dir),
+            };
             crate::sync_cmd::execute(
                 &args,
                 &crate::sync_cmd::SystemGit,

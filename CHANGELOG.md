@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Added (team sync)
 - `recalla share <id>` / `recalla unshare <id>`: opt one decision, convention, gotcha or architecture memory into team sharing (never preferences).
-- `recalla sync --repo DIR [--dry-run]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched ones stay dormant until a checkout exists. Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
+- `recalla sync --repo DIR [--dry-run] [--allow ID]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched or unapproved ones stay dormant (approve with `--allow`; projects you share from are approved). Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
 - Team memories enter packs labelled `(team: author)`; `why` shows author and date, `doctor` reports team state, and the dashboard badges team memories.
 
 ### Added (agent trace)

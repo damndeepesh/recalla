@@ -106,7 +106,7 @@ Apple M2, reproducible from a checkout.
 | Binary size                                           | 10 MB (each language grammar is a cargo feature)                                                                                      | `cargo build --release`          |
 | Extraction quality                                    | precision 1.00, recall 1.00 on a hand-labeled **synthetic** set of 52 labels. This is a regression gate, not a claim about your logs. | `cargo test --test extract_eval` |
 
-`make e2e` runs 109 end-to-end checks on the release binary: planted secrets never reach the database, hooks never touch your other settings, MCP works in both protocol versions, anchors flag the right function, and the mirror rebuilds identically.
+`make e2e` runs 113 end-to-end checks on the release binary: planted secrets never reach the database, hooks never touch your other settings, MCP works in both protocol versions, anchors flag the right function, and the mirror rebuilds identically.
 
 ## Known limits
 
@@ -179,7 +179,7 @@ Share chosen memories through a git repo your team already has. No server; `sync
 
 ```bash
 recalla share <id>                # opt in one decision/convention/gotcha/architecture memory
-recalla sync --repo ~/code/app    # pull, import teammates' memories, export yours, push (--dry-run first)
+recalla sync --repo ~/code/app    # (first time for a project you only receive: add --allow github.com/org/app) pull, import teammates' memories, export yours, push (--dry-run first)
 recalla search "" --project app   # teammates' memories show as (team: author)
 recalla forget <id>               # archive a teammate memory you disagree with
 recalla unshare <id>              # stop sharing; the file is removed on the next sync
