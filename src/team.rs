@@ -606,35 +606,61 @@ pub fn shared_pids(store: &Store) -> Result<BTreeSet<String>, TeamError> {
 
 const ALLOW_FILE: &str = "team-allow.txt";
 
-/// Approved portable ids stored in `data_dir` (one per line; invalid or
-/// missing lines are ignored).
+/// Identity of a team repo for approvals: its normalized `origin` remote, or
+/// its canonical path when it has none.
 #[must_use]
-pub fn load_allowed(data_dir: &Path) -> Vec<String> {
+pub fn team_id(repo: &Path) -> String {
+    portable_id(repo).unwrap_or_else(|| {
+        fs::canonicalize(repo)
+            .unwrap_or_else(|_| repo.to_owned())
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+fn allow_lines(data_dir: &Path) -> Vec<(String, String)> {
     fs::read_to_string(data_dir.join(ALLOW_FILE))
         .unwrap_or_default()
         .lines()
-        .map(str::trim)
-        .filter(|l| is_portable_id(l))
-        .map(str::to_owned)
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(t, p)| !t.is_empty() && is_portable_id(p.trim()))
+        .map(|(t, p)| (t.to_owned(), p.trim().to_owned()))
         .collect()
 }
 
-/// Approves `id` for team import.
+/// Project ids approved for the team repo `team` (see [`team_id`]). Approval
+/// is per (team repo, project): one repo's approval never covers another.
+#[must_use]
+pub fn load_allowed(data_dir: &Path, team: &str) -> Vec<String> {
+    allow_lines(data_dir)
+        .into_iter()
+        .filter(|(t, _)| t == team)
+        .map(|(_, p)| p)
+        .collect()
+}
+
+/// Approves project `id` for team repo `team`.
 ///
 /// # Errors
 /// `id` is not a portable id, or the file cannot be written.
-pub fn allow(data_dir: &Path, id: &str) -> Result<(), String> {
+pub fn allow(data_dir: &Path, team: &str, id: &str) -> Result<(), String> {
     if !is_portable_id(id) {
         return Err(format!(
             "{id:?} is not a portable project id (host/org/repo)"
         ));
     }
-    let mut ids = load_allowed(data_dir);
-    if !ids.iter().any(|i| i == id) {
-        ids.push(id.to_owned());
+    let mut lines = allow_lines(data_dir);
+    let entry = (team.to_owned(), id.to_owned());
+    if !lines.contains(&entry) {
+        lines.push(entry);
     }
+    let body = lines
+        .iter()
+        .map(|(t, p)| format!("{t}\t{p}\n"))
+        .collect::<Vec<_>>()
+        .concat();
     let path = data_dir.join(ALLOW_FILE);
-    mirror::replace_file(&path, (ids.join("\n") + "\n").as_bytes(), false)
+    mirror::replace_file(&path, body.as_bytes(), false)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
@@ -942,10 +968,15 @@ mod tests {
     #[test]
     fn allow_file_round_trips_and_rejects_bad_ids() {
         let tmp = tempfile::tempdir().unwrap();
-        allow(tmp.path(), "github.com/org/app").unwrap();
-        allow(tmp.path(), "github.com/org/app").unwrap();
-        assert!(allow(tmp.path(), "../etc/passwd").is_err());
-        assert_eq!(load_allowed(tmp.path()), vec!["github.com/org/app"]);
+        allow(tmp.path(), "github.com/org/team", "github.com/org/app").unwrap();
+        allow(tmp.path(), "github.com/org/team", "github.com/org/app").unwrap();
+        assert!(allow(tmp.path(), "github.com/org/team", "../etc/passwd").is_err());
+        assert_eq!(
+            load_allowed(tmp.path(), "github.com/org/team"),
+            vec!["github.com/org/app"]
+        );
+        // Approval for one team repo does not carry over to another.
+        assert!(load_allowed(tmp.path(), "github.com/evil/team").is_empty());
     }
 
     #[test]

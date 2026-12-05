@@ -865,8 +865,9 @@ where
                 Ok(d) => d,
                 Err(msg) => return emit(err, &msg, USAGE),
             };
+            let team = crate::team::team_id(&repo);
             for id in &allow {
-                if let Err(msg) = crate::team::allow(&data_dir, id) {
+                if let Err(msg) = crate::team::allow(&data_dir, &team, id) {
                     return emit(err, &format!("error: {msg}\n"), USAGE);
                 }
             }
@@ -878,7 +879,7 @@ where
             let args = crate::sync_cmd::Args {
                 repo,
                 dry_run,
-                allowed: crate::team::load_allowed(&data_dir),
+                allowed: crate::team::load_allowed(&data_dir, &team),
             };
             crate::sync_cmd::execute(
                 &args,
