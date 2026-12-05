@@ -18,10 +18,10 @@ Make the pack worth keeping and the tool trustworthy to upgrade. Deterministic, 
 
 ## Group B: `feature/doctor-trust`
 
-- [ ] B1 `doctor` binary check: compare the running binary's schema version with the data DB's `user_version`, and warn when the DB is newer than the binary. Today it only fails on a mismatch at DB open. Hint: `cargo install --path .`.
-- [ ] B2 Also warn when the binary on PATH differs in version from the one hooks call (hooks_cfg stores an absolute path). The case to catch is the stale 0.3.0 install.
-- [ ] B3 Team last-sync: store `last_sync_at` + repo path in a small `meta` row at `sync` time (`team.rs`, `store`), show it in `check_team`. Never a failure, a warn at most when stale.
-- [ ] B4 Tests in `tests/doctor.rs`: stale-binary, newer-schema, team with and without a sync row.
+- [x] B1 (already covered: a newer DB fails `database`; replaced by the hook-binary check below) `doctor` binary check: compare the running binary's schema version with the data DB's `user_version`, and warn when the DB is newer than the binary. Today it only fails on a mismatch at DB open. Hint: `cargo install --path .`.
+- [x] B2 (new `hook binary` check: runs each hook exe `--version`, warns when stale or missing) Also warn when the binary on PATH differs in version from the one hooks call (hooks_cfg stores an absolute path). The case to catch is the stale 0.3.0 install.
+- [x] B3 (no schema bump: `team-sync.txt` in the data dir, written by `sync`, shown by `doctor`) Team last-sync: store `last_sync_at` + repo path in a small `meta` row at `sync` time (`team.rs`, `store`), show it in `check_team`. Never a failure, a warn at most when stale.
+- [x] B4 Tests in `tests/doctor.rs`: stale-binary, newer-schema, team with and without a sync row.
 
 ## Group C: `fix/usage-dedupe-cross-batch`
 
