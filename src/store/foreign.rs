@@ -12,6 +12,8 @@ use super::StoreError;
 pub struct OpencodePart {
     pub message_id: String,
     pub role: String,
+    /// The message's JSON (`role`, `modelID`, `tokens`, ...).
+    pub message: String,
     pub time_ms: i64,
     /// The part's JSON (`type`, `text` / `tool`, `callID`, `state`, ...).
     pub data: String,
@@ -52,7 +54,7 @@ pub fn read_opencode(db: &Path) -> Result<Vec<OpencodeSession>, StoreError> {
         })?
         .collect::<Result<_, _>>()?;
     let mut parts = conn.prepare(
-        "SELECT p.message_id, COALESCE(json_extract(m.data, '$.role'), ''), p.time_created, p.data
+        "SELECT p.message_id, COALESCE(json_extract(m.data, '$.role'), ''), m.data, p.time_created, p.data
          FROM part p JOIN message m ON m.id = p.message_id
          WHERE p.session_id = ?1 ORDER BY p.time_created, p.id",
     )?;
@@ -62,8 +64,9 @@ pub fn read_opencode(db: &Path) -> Result<Vec<OpencodeSession>, StoreError> {
                 Ok(OpencodePart {
                     message_id: r.get(0)?,
                     role: r.get(1)?,
-                    time_ms: r.get(2)?,
-                    data: r.get(3)?,
+                    message: r.get(2)?,
+                    time_ms: r.get(3)?,
+                    data: r.get(4)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -83,7 +86,7 @@ pub(crate) mod tests {
              CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL);
              CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, data TEXT NOT NULL);
              INSERT INTO session VALUES ('ses_1', '/work/app', NULL, 1), ('ses_2', '/work/app', 'ses_1', 2);
-             INSERT INTO message VALUES ('msg_1', 'ses_1', 10, '{\"role\":\"user\"}'), ('msg_2', 'ses_1', 20, '{\"role\":\"assistant\"}');
+             INSERT INTO message VALUES ('msg_1', 'ses_1', 10, '{\"role\":\"user\"}'), ('msg_2', 'ses_1', 20, '{\"role\":\"assistant\",\"modelID\":\"m-test\",\"tokens\":{\"total\":50,\"input\":10,\"output\":4,\"reasoning\":3,\"cache\":{\"write\":2,\"read\":30}}}');
              INSERT INTO part VALUES
               ('prt_1', 'msg_1', 'ses_1', 10, '{\"type\":\"text\",\"text\":\"use pnpm, never npm\"}'),
               ('prt_2', 'msg_2', 'ses_1', 21, '{\"type\":\"reasoning\",\"text\":\"hmm\"}'),

@@ -168,7 +168,6 @@ fn stats_count_what_was_dropped() {
             ("message(developer)", 1),
             ("reasoning", 1),
             ("session_meta", 1),
-            ("token_count", 1),
             ("turn_context", 2),
             ("world_state", 1),
         ]

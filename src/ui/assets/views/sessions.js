@@ -393,7 +393,84 @@ function findingItem(f) {
   );
 }
 
-function aside(d) {
+// One agent per row, indented by depth. Text only (no markup from the log).
+function agentRow(a) {
+  const tok = (a.input_tokens ?? 0) + (a.output_tokens ?? 0);
+  const bits = [
+    plural(a.tool_calls, "tool call", "tool calls"),
+    a.errors ? plural(a.errors, "error", "errors") : null,
+    a.input_tokens == null && a.output_tokens == null ? null : `${num(tok)} tokens`,
+    a.first_ts && a.last_ts ? duration(a.first_ts, a.last_ts) : null,
+  ].filter(Boolean);
+  const name = a.id === null ? "Main agent" : `Subagent ${short(a.id)}`;
+  return h(
+    "li",
+    { class: `agent-node${a.errors ? " has-errors" : ""}`, css: { "padding-left": `calc(${a.depth} * var(--sp-4))` } },
+    h("div", { class: "cluster" }, h("strong", null, name), a.model ? h("span", { class: "muted small" }, a.model) : null),
+    h("div", { class: "muted small num" }, bits.join(" · ")),
+    a.findings.length
+      ? h("details", { class: "inj-marker" }, h("summary", null, `\u26A0 ${plural(a.findings.length, "issue", "issues")}`), h("ul", { class: "side-list" }, a.findings.map(findingItem)))
+      : null,
+  );
+}
+
+// A pack on the timeline as a native <details>; `used` is true or null.
+function injectionMarker(i) {
+  const n = i.memories.length;
+  return h(
+    "li",
+    { class: "inj-marker" },
+    h(
+      "details",
+      null,
+      h(
+        "summary",
+        null,
+        `Recalla injected ${plural(n, "memory", "memories")}, ~${num(i.est_tokens)} tokens`,
+        " ",
+        h("span", { class: "muted small" }, `${VIA_LABEL[i.via] ?? i.via}${i.by_window ? " · by time" : ""}`),
+        " ",
+        time(i.at),
+      ),
+      h(
+        "ul",
+        { class: "side-list" },
+        i.memories.map((m) =>
+          h(
+            "li",
+            null,
+            h("div", { class: "cluster" }, kindDot(m.kind), h("span", { class: "muted small" }, m.used ? "used" : "unknown")),
+            h("a", { href: memoryHref(m.uid) }, m.text),
+          ),
+        ),
+      ),
+      h("a", { class: "small", href: packHref(i.id) }, "Pack"),
+    ),
+  );
+}
+
+function agentsPanel(harness, id, signal) {
+  const body = h("div", { class: "card pad" }, loading("Loading agents"));
+  const box = h("div", { hidden: true }, section("Agents", body));
+  get(`/api/sessions/${enc(harness)}/${enc(id)}/agents`, null, signal)
+    .then((d) => {
+      // A lone main agent has nothing to show beyond the About card.
+      if (d.agents.length < 2 && !d.injections.length) return;
+      body.replaceChildren(
+        d.agents.length < 2 ? "" : h("ul", { class: "side-list agent-tree", "aria-label": "Agents in this session" }, d.agents.map(agentRow)),
+        d.injections.length
+          ? h("ul", { class: "side-list inj-timeline", "aria-label": "Context packs injected in this session" }, d.injections.map(injectionMarker))
+          : "",
+      );
+      box.hidden = false;
+    })
+    .catch((e) => {
+      if (e.name !== "AbortError") box.remove();
+    });
+  return box;
+}
+
+function aside(d, harness, signal) {
   const s = d.session;
   const mems = d.memories;
   const shown = mems.slice(0, 8);
@@ -433,6 +510,7 @@ function aside(d) {
         ]),
       ),
     ),
+    agentsPanel(harness, s.session_id, signal),
     section(
       `Memories learned (${num(mems.length)})`,
       mems.length
@@ -537,7 +615,7 @@ function mountDetail(ctx) {
             ),
           ),
         ),
-        h("div", { class: "split" }, h("div", null, conversation(harness, id, s.project, ctx.signal)), aside(d)),
+        h("div", { class: "split" }, h("div", null, conversation(harness, id, s.project, ctx.signal)), aside(d, harness, ctx.signal)),
       );
       if (document.activeElement === document.body || el.contains(document.activeElement))
         el.querySelector("h1").focus({ preventScroll: true });

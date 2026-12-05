@@ -30,16 +30,19 @@ pub use foreign::{OpencodePart, OpencodeSession, read_opencode};
 pub(crate) mod tests_support {
     pub(crate) use super::foreign::tests::fixture_db as opencode_fixture;
 }
-pub use ingest::{Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind};
+pub use ingest::{
+    AgentNode, AgentTrace, Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind, TokenUsage,
+};
 pub use mirror::FullMemory;
 pub use pack::{InjectionStats, NewInjection, ProjectInjections, Via};
 pub use relation::CONFLICTS;
 pub use schema::version as schema_version;
 pub use search::{Filter, Hit};
 pub use ui::{
-    AnchorView, Cursor, InjectionBrief, InjectionDetail, InjectionFilter, InjectionRow,
-    MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page, ProvenanceView,
-    SessionDetail, SessionEvent, SessionFilter, SessionRow, SourceRef, saved_pct,
+    AnchorView, Cursor, InjectedMemory, InjectionBrief, InjectionDetail, InjectionFilter,
+    InjectionRow, MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page,
+    ProvenanceView, SessionDetail, SessionEvent, SessionFilter, SessionInjection, SessionRow,
+    SourceRef, saved_pct,
 };
 
 /// Store failures.

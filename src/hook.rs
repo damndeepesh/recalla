@@ -220,7 +220,7 @@ fn session_start(payload: &Value, out: &mut impl Write, ctx: &Ctx) -> Result<(),
         project: Some(project),
         query: None,
         no_log: false,
-        via: Via::Hook,
+        via: Via::SessionStart,
         session_id: payload
             .get("session_id")
             .and_then(Value::as_str)
@@ -307,7 +307,7 @@ fn pre_tool_use(payload: &Value, out: &mut impl Write, ctx: &Ctx) -> Result<(), 
         budget: FILE_RECALL_TOKENS,
         est_tokens: tokens,
         memory_uids: &uids,
-        via: Via::Hook,
+        via: Via::FileRecall,
         session_id: Some(&session),
         pack_text: Some(&text),
         candidate_count: None,

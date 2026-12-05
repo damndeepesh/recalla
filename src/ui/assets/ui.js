@@ -74,7 +74,9 @@ export const AGENT_LABEL = {
   mcp: "Agent (MCP)",
 };
 export const VIA_LABEL = {
-  hook: "Session start",
+  hook: "Hook (older)",
+  "session-start": "Session start",
+  "file-recall": "File recall",
   mcp: "Agent asked",
   cli: "Command line",
 };

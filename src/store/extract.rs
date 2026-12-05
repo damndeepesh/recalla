@@ -27,6 +27,8 @@ pub struct EventRow {
     pub ts: Option<i64>,
     /// Subagent record: its "user" turns are the orchestrator's, not the human's.
     pub sidechain: bool,
+    /// Subagent that produced the event; `None` is the main agent.
+    pub agent_id: Option<String>,
 }
 
 fn event_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
@@ -48,6 +50,7 @@ fn event_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
         text: r.get(11)?,
         ts: r.get(12)?,
         sidechain: r.get(13)?,
+        agent_id: r.get(14)?,
     })
 }
 
@@ -61,7 +64,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
-                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
                  FROM events e JOIN sources s ON s.id = e.source_id
                  WHERE e.id > ?1 ORDER BY e.id LIMIT ?2",
             )?
@@ -84,7 +87,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
-                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
                  FROM events e JOIN sources s ON s.id = e.source_id
                  WHERE e.session_id = ?1 AND e.id < ?2 ORDER BY e.id DESC LIMIT ?3",
             )?
@@ -112,7 +115,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
-                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
                  FROM events e JOIN sources s ON s.id = e.source_id
                  WHERE e.kind IN ('tool_call', 'tool_result')
                    AND (?1 IS NULL OR substr(e.session_id, 1, length(?1)) = ?1)
@@ -293,6 +296,10 @@ mod tests {
             tool_id: Some("t1".into()),
             is_error: true,
             text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
+            msg_id: None,
         }
     }
 

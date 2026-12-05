@@ -612,6 +612,10 @@ fn to_stored(e: &Event, seq: u32, counts: &mut BTreeMap<String, u64>) -> StoredE
         tool_id,
         is_error,
         text,
+        agent_id: e.agent_id.clone(),
+        model: e.model.clone(),
+        usage: e.usage,
+        msg_id: e.msg_id.clone(),
     }
 }
 
@@ -686,6 +690,10 @@ mod tests {
             sidechain: false,
             kind: EventKind::UserText,
             text: "t".into(),
+            agent_id: None,
+            model: None,
+            usage: None,
+            msg_id: None,
         };
         let events = [ev(1), ev(2), ev(2), ev(2), ev(3)];
         let seqs: Vec<_> = with_seq(&events).map(|(s, e)| (e.line, s)).collect();

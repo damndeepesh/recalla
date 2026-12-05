@@ -33,6 +33,7 @@ use crate::pack;
 use crate::paths;
 use crate::select::{self, Selection};
 use crate::store::{Filter, Hit, Store, Via};
+use crate::trace;
 
 #[derive(Debug, Parser)]
 #[command(name = "recalla", version, about, arg_required_else_help = true)]
@@ -371,6 +372,22 @@ enum Command {
         /// Print as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Show one session's agent tree, injections and findings (text, JSON or OTLP).
+    Trace {
+        /// Session id (exact).
+        session_id: String,
+        /// Harness the session came from [default: look in all].
+        #[arg(long, value_parser = trace::HARNESSES)]
+        harness: Option<String>,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+        /// Print as JSON (`schema: 1`).
+        #[arg(long)]
+        json: bool,
+        /// Also write OTLP/JSON traces to this file (atomic; never through a symlink).
+        #[arg(long, value_name = "FILE")]
+        otlp: Option<PathBuf>,
     },
     /// Confirm a memory is still right: re-anchor it to the code as it is now.
     Confirm {
@@ -816,6 +833,20 @@ where
             };
             run_diagnose(&opts, data_dir, (json, remember), out, err)
         }
+        Command::Trace {
+            session_id,
+            harness,
+            data_dir,
+            json,
+            otlp,
+        } => run_trace(
+            &session_id,
+            harness.as_deref(),
+            data_dir,
+            (json, otlp.as_deref()),
+            out,
+            err,
+        ),
         Command::Confirm { id, data_dir } => run_confirm(&id, data_dir, out, err),
         Command::Forget { id, data_dir } => run_forget(&id, data_dir, out, err),
         Command::Share { id, data_dir } => run_share(&id, true, data_dir, out, err),
@@ -1081,6 +1112,34 @@ fn run_diagnose(
             }
             emit(out, &text, OK)
         }
+        Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    }
+}
+
+/// `recalla trace <session>`. `(json, otlp file)`.
+fn run_trace(
+    session_id: &str,
+    harness: Option<&str>,
+    data_dir: Option<PathBuf>,
+    (json, otlp): (bool, Option<&std::path::Path>),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let result = open_existing(&data_dir)
+        .and_then(|s| trace::load(&s, session_id, harness))
+        .and_then(|t| {
+            if let Some(path) = otlp {
+                trace::write_file_atomic(path, format!("{}\n", trace::otlp(&t)).as_bytes())?;
+            }
+            Ok(t)
+        });
+    match result {
+        Ok(t) if json => emit(out, &format!("{}\n", trace::json(&t)), OK),
+        Ok(t) => emit(out, &trace::text(&t), OK),
         Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
     }
 }

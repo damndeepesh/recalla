@@ -27,6 +27,7 @@ pub mod select;
 pub mod store;
 pub mod sync_cmd;
 pub mod team;
+pub mod trace;
 pub mod ui;
 
 /// Crate version, as reported by `recalla --version`.

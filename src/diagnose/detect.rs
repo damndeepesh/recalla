@@ -34,13 +34,17 @@ struct Outcome<'a> {
     result: &'a EventRow,
 }
 
-/// Findings for every session in `events` (id order within a session),
+/// Findings for every session and agent in `events` (id order within one),
 /// sorted by session, then position, then kind.
 #[must_use]
 pub fn analyze(events: &[EventRow]) -> Vec<Finding> {
-    let mut by_session: BTreeMap<&str, Vec<&EventRow>> = BTreeMap::new();
+    // One stream per (session, agent): a loop never spans agents.
+    let mut by_session: BTreeMap<(&str, Option<&str>), Vec<&EventRow>> = BTreeMap::new();
     for e in events {
-        by_session.entry(&e.session_id).or_default().push(e);
+        by_session
+            .entry((&e.session_id, e.agent_id.as_deref()))
+            .or_default()
+            .push(e);
     }
     let mut out = Vec::new();
     for rows in by_session.values() {
@@ -51,7 +55,12 @@ pub fn analyze(events: &[EventRow]) -> Vec<Finding> {
         out.extend(edit_churn(&outcomes));
     }
     out.sort_by(|a, b| {
-        (&a.session_id, a.first_line, a.kind).cmp(&(&b.session_id, b.first_line, b.kind))
+        (&a.session_id, a.first_line, a.kind, &a.agent_id).cmp(&(
+            &b.session_id,
+            b.first_line,
+            b.kind,
+            &b.agent_id,
+        ))
     });
     out
 }
@@ -109,6 +118,7 @@ fn finding(kind: FindingKind, group: &[&Outcome<'_>], signature: String, n: usiz
     Finding {
         kind,
         session_id: first.result.session_id.clone(),
+        agent_id: first.result.agent_id.clone(),
         harness: first.result.harness.clone(),
         project: first.result.cwd.clone(),
         count: count(n),
@@ -261,6 +271,7 @@ mod tests {
     struct Log {
         rows: Vec<EventRow>,
         line: u64,
+        agent: Option<String>,
     }
 
     impl Log {
@@ -268,6 +279,7 @@ mod tests {
             Self {
                 rows: Vec::new(),
                 line: 0,
+                agent: None,
             }
         }
 
@@ -288,6 +300,7 @@ mod tests {
                 text: text.into(),
                 ts: Some(i64::try_from(self.line).unwrap()),
                 sidechain: false,
+                agent_id: self.agent.clone(),
             });
         }
 
@@ -317,6 +330,34 @@ mod tests {
             self.row(StoredKind::ToolResult, None, &id, "ok", false);
             self
         }
+    }
+
+    #[test]
+    fn same_failing_command_by_two_agents_is_not_merged() {
+        let mut l = Log::new();
+        for agent in [None, Some("a1".to_owned()), None, Some("a1".to_owned())] {
+            l.agent = agent;
+            l.bash("cargo test", "Exit code 1\nerror: boom", true);
+        }
+        // Two failures each: below the repeat threshold per agent.
+        assert!(analyze(&l.rows).is_empty());
+        l.agent = Some("a1".into());
+        l.bash("cargo test", "Exit code 1\nerror: boom", true);
+        let f = analyze(&l.rows);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!((f[0].agent_id.as_deref(), f[0].count), (Some("a1"), 3));
+        assert_eq!(f[0].to_json()["agent"], "a1");
+    }
+
+    #[test]
+    fn main_agent_finding_json_has_no_agent_field() {
+        let mut l = Log::new();
+        l.bash("x", "Exit code 1\nerror: e", true)
+            .bash("x", "Exit code 1\nerror: e", true)
+            .bash("x", "Exit code 1\nerror: e", true);
+        let f = analyze(&l.rows);
+        assert_eq!(f[0].agent_id, None);
+        assert!(f[0].to_json().get("agent").is_none());
     }
 
     fn kinds(f: &[Finding]) -> Vec<FindingKind> {

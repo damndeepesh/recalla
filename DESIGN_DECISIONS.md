@@ -306,3 +306,20 @@ Decision:
 Why: git is already the team's shared, auditable, access-controlled store, so no server, account or new trust boundary is needed.
 Rejected: hosted sync or tier, syncing the whole mirror, auto-sharing by kind, confirm-before-inject (friction; the label and `forget` are enough), deleting local memories when upstream removes a file, auto-resolving conflicts.
 Known residual risks: the symlink/path check-then-write is not atomic (a local attacker racing the checkout could win); a teammate's memory text enters your agent's context (labelled, archivable, but still text you did not write). `unshare` only retracts going forward; git history keeps the old file.
+
+## D-041 Agent trace: per-agent observability from transcripts (2026-12-05)
+
+Context: a session with sub-agents is one opaque blob in the dashboard. Which agent burned the tokens, got stuck, or was handed which memories was not visible, and the logs already carry the data. Research: Grafana/agento11y and claude-code-viewer show timelines or need an exporter, and Claude Code's native OTel is live telemetry that needs a collector. None shows the agent tree together with memory provenance and diagnose findings, which is the gap.
+Decision:
+- Schema v11: events gain nullable `agent_id` (NULL = main), `model`, and four token columns (input, output, cache read, cache creation). Claude Code reads `message.usage`; Codex reads `token_count.last_token_usage` (per call, never the cumulative total; null or identical repeated updates ignored; `input` stored net of the cached part, attached to the call's first assistant or tool event; dropped if that call's events were in an earlier parse batch); opencode reads message `tokens` (reasoning folded into output) and `modelID`. Absent fields stay NULL; nothing is invented. Only Claude Code has `agent_id`.
+- Usage is attached once per message id at ingest (first event of the record, repeats within a parse batch dropped), so per-event sums do not double count.
+- Tree: a sub-agent's parent is derived from the `agentId:` in the spawning tool result; without it the agent hangs flat under main.
+- Injections are linked to sessions by `session_id` or, if absent, an unambiguous time window; ambiguous windows link nowhere. `used` is true or unknown, never false (absence in a transcript does not prove non-use).
+- Diagnose findings are attributed per agent.
+- `recalla trace <session> [--json] [--otlp FILE]`: text, JSON (`schema: 1`) or an OTLP JSON file. No network, no new dependency (blake3 reused for ids). Dashboard Agents panel shows the same tree.
+- Privacy: counts, ids, tool names and redacted diagnose samples only, never transcript text.
+Why: it answers "who spent it, who got stuck, what did they know" from data already on disk, offline, with no MCP surface growth.
+Rejected: a hosted or OTLP HTTP exporter (network plus a dependency), cost in dollars (needs a price table that goes stale; tokens only), a new MCP tool (cap of 4).
+Known limits: Codex and OpenCode token data is per-harness best effort; the UI asset budget cap was raised from 300 to 320 KiB (team badge + Agents panel together passed 300; fonts alone are 78 KB), leaving about 12 KiB of headroom.
+Follow-up (schema v12): events store the provider `msg_id`; usage is attached once per `(session, msg_id)` across batches and re-ingests (a later duplicate is dropped; v11 Claude usage is cleared and rescanned). Injection `via` is now `session-start`, `file-recall`, `mcp` or `cli`; legacy `hook` rows still render. The tree scans every `agentId:` in a tool result (a quoted marker cannot hide the real one); nested spawns were checked on real history, which held none (the matches were agents reading source).
+Note: the team-sync branch uses D-040; this entry takes D-041 to avoid a clash on merge.

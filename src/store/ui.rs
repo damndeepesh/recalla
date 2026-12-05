@@ -175,6 +175,11 @@ pub struct DayActivity {
 
 /// Milliseconds in a day.
 const DAY_MS: i64 = 86_400_000;
+/// Grace around a session's first/last event when matching an injection that
+/// recorded no session id (a session-start pack lands just before event 1).
+const WINDOW_SLACK_MS: i64 = 60_000;
+/// Most memories listed per injection on the timeline.
+const TIMELINE_MEMORIES: usize = 50;
 
 // ---------------------------------------------------------------- sessions
 
@@ -224,6 +229,33 @@ pub struct InjectionBrief {
     pub session_id: Option<String>,
     /// See the harness derivation in `INJECTION_COLS`.
     pub harness: Option<String>,
+}
+
+/// A memory a context pack carried into a session.
+#[derive(Debug, Clone)]
+pub struct InjectedMemory {
+    pub uid: String,
+    pub kind: Kind,
+    pub text: String,
+    /// `Some(true)` only on evidence the agent acted on it (see
+    /// `Store::session_injections`); `None` means unknown. Never `Some(false)`:
+    /// absence of a match proves nothing.
+    pub used: Option<bool>,
+}
+
+/// One injection on a session's timeline.
+#[derive(Debug, Clone)]
+pub struct SessionInjection {
+    pub id: i64,
+    pub at: i64,
+    pub via: String,
+    pub est_tokens: u64,
+    pub candidate_count: Option<u64>,
+    pub candidate_tokens: Option<u64>,
+    /// Attached by project + time window, not by a recorded session id.
+    pub by_window: bool,
+    /// Injected memories that still exist, in pack order (at most 50).
+    pub memories: Vec<InjectedMemory>,
 }
 
 #[derive(Debug, Clone)]
@@ -790,6 +822,182 @@ impl Store {
         }))
     }
 
+    /// The injections one session received, oldest first, each with its
+    /// memories and whether the agent later used them.
+    ///
+    /// Attachment: an injection ledgered with this `session_id` always
+    /// belongs. One with no session id is attached only when its project
+    /// equals the session's project (cwd of its first event), it falls inside
+    /// the session's event window (plus a short slack), and no other session of
+    /// that project's window contains it; otherwise it stays unattached.
+    ///
+    /// `used` heuristic (deliberately conservative): `Some(true)` when, after
+    /// the injection, a tool call of this session mentions a path the memory
+    /// is anchored to, or (procedures) a tool call contains the memory's
+    /// backticked command. Everything else is `None` (unknown); we never
+    /// claim "unused", since an agent can follow advice without leaving a trace.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn session_injections(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<SessionInjection>, StoreError> {
+        let mut ids: Vec<(i64, bool)> = self
+            .conn
+            .prepare_cached("SELECT id FROM injections WHERE session_id = ?1 ORDER BY id")?
+            .query_map([session_id], |r| Ok((r.get(0)?, false)))?
+            .collect::<Result<_, _>>()?;
+        let window: Option<(Option<String>, i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT (SELECT cwd FROM events WHERE session_id = ?1 ORDER BY id LIMIT 1),
+                        min(ts), max(ts)
+                 FROM events WHERE session_id = ?1 AND ts IS NOT NULL
+                 HAVING count(*) > 0",
+                [session_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((Some(project), lo, hi)) = window {
+            let candidates: Vec<(i64, i64)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT id, at FROM injections
+                     WHERE session_id IS NULL AND project = ?1 AND at BETWEEN ?2 AND ?3
+                     ORDER BY id",
+                )?
+                .query_map(
+                    params![project, lo - WINDOW_SLACK_MS, hi + WINDOW_SLACK_MS],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+                .collect::<Result<_, _>>()?;
+            if !candidates.is_empty() {
+                let windows: Vec<(i64, i64)> = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT min(ts), max(ts) FROM events WHERE ts IS NOT NULL
+                         GROUP BY session_id
+                         HAVING (SELECT e.cwd FROM events e WHERE e.session_id = events.session_id
+                                 ORDER BY e.id LIMIT 1) = ?1",
+                    )?
+                    .query_map([&project], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?;
+                for (id, at) in candidates {
+                    let hits = windows
+                        .iter()
+                        .filter(|(a, b)| at >= a - WINDOW_SLACK_MS && at <= b + WINDOW_SLACK_MS)
+                        .count();
+                    if hits == 1 {
+                        ids.push((id, true));
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.truncate(MAX_LIMIT);
+        ids.into_iter()
+            .map(|(id, by_window)| self.session_injection(session_id, id, by_window))
+            .collect()
+    }
+
+    fn session_injection(
+        &self,
+        session_id: &str,
+        id: i64,
+        by_window: bool,
+    ) -> Result<SessionInjection, StoreError> {
+        let opt = |r: &Row<'_>, i| -> rusqlite::Result<Option<u64>> {
+            Ok(r.get::<_, Option<i64>>(i)?
+                .map(|v| u64::try_from(v).unwrap_or(0)))
+        };
+        let (at, via, est_tokens, candidate_count, candidate_tokens) = self.conn.query_row(
+            "SELECT at, via, est_tokens, candidate_count, candidate_tokens
+             FROM injections WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    sanitize(&r.get::<_, String>(1)?),
+                    get_u64(r, 2)?,
+                    opt(r, 3)?,
+                    opt(r, 4)?,
+                ))
+            },
+        )?;
+        let rows: Vec<(i64, String, Kind, String)> = self
+            .conn
+            .prepare_cached(
+                "SELECT m.id, m.uid, m.kind, substr(m.text, 1, ?2)
+                 FROM injections i, json_each(i.memory_uids) j
+                 JOIN memories m ON m.uid = j.value
+                 WHERE i.id = ?1 ORDER BY j.key LIMIT ?3",
+            )?
+            .query_map(
+                params![id, RAW_TEXT, i64::try_from(TIMELINE_MEMORIES).unwrap_or(50)],
+                |r| Ok((r.get(0)?, r.get(1)?, parse_col(r, 2)?, r.get(3)?)),
+            )?
+            .collect::<Result<_, _>>()?;
+        let mut memories = Vec::with_capacity(rows.len());
+        for (memory_id, uid, kind, text) in rows {
+            let used = self
+                .memory_used_after(session_id, at, memory_id, kind, &text)?
+                .then_some(true);
+            memories.push(InjectedMemory {
+                uid,
+                kind,
+                text: one_line(&text, LIST_TEXT_CHARS),
+                used,
+            });
+        }
+        Ok(SessionInjection {
+            id,
+            at,
+            via,
+            est_tokens,
+            candidate_count,
+            candidate_tokens,
+            by_window,
+            memories,
+        })
+    }
+
+    /// Evidence (see `session_injections`) that the session's tool calls at or
+    /// after `at` touched the memory's anchored files or ran its command.
+    fn memory_used_after(
+        &self,
+        session_id: &str,
+        at: i64,
+        memory_id: i64,
+        kind: Kind,
+        text: &str,
+    ) -> Result<bool, StoreError> {
+        let mut needles: Vec<String> = self
+            .conn
+            .prepare_cached("SELECT path FROM anchors WHERE memory_id = ?1 AND path <> ''")?
+            .query_map([memory_id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        if kind == Kind::Procedure {
+            let command = text.trim().trim_matches('`').trim();
+            if !command.is_empty() {
+                // Tool input is stored as JSON, so match the escaped form.
+                let json = serde_json::Value::from(command).to_string();
+                needles.push(json[1..json.len() - 1].to_owned());
+            }
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM events
+                            WHERE session_id = ?1 AND kind = 'tool_call' AND ts >= ?2
+                              AND instr(text, ?3) > 0)",
+        )?;
+        for needle in &needles {
+            if stmt.query_row(params![session_id, at, needle], |r| r.get::<_, bool>(0))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// A session's events in id order, starting after `after_id`. `Page::next`
     /// holds the last returned id.
     ///
@@ -1170,6 +1378,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{Checkpoint, StoredEvent, StoredKind};
 
     #[test]
     fn saved_pct_needs_a_baseline() {
@@ -1234,5 +1443,167 @@ mod tests {
         );
         let o = s.ui_overview().unwrap();
         assert_eq!((o.sessions, o.injections, o.last_event_ts), (0, 0, None));
+    }
+
+    fn ev(session: &str, line: u64, ts: i64, kind: StoredKind, text: &str) -> StoredEvent {
+        StoredEvent {
+            harness: "claude-code".into(),
+            session_id: session.into(),
+            message_uuid: None,
+            parent_uuid: None,
+            line,
+            seq: 0,
+            byte_offset: line * 10,
+            ts: Some(ts),
+            cwd: Some("/w/p".into()),
+            git_branch: None,
+            sidechain: false,
+            kind,
+            tool_name: None,
+            tool_id: None,
+            is_error: false,
+            text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
+            msg_id: None,
+        }
+    }
+
+    fn put_session(s: &mut Store, path: &str, evs: &[StoredEvent]) {
+        let id = s.upsert_source("claude-code", path).unwrap();
+        let cp = Checkpoint {
+            identity: "i".into(),
+            tail_hash: "t".into(),
+            size: 10,
+            next_offset: 10,
+        };
+        s.ingest_batch(id, evs, &cp, None, false).unwrap();
+    }
+
+    fn put_memory(s: &Store, uid: &str, kind: &str, text: &str, anchor: Option<&str>) {
+        s.conn
+            .execute(
+                "INSERT INTO memories (uid, kind, text, scope_key, confidence, importance,
+                     created_at, updated_at, valid_from)
+                 VALUES (?1, ?2, ?3, 'global', 0.5, 1, 0, 0, 0)",
+                params![uid, kind, text],
+            )
+            .unwrap();
+        if let Some(path) = anchor {
+            s.conn
+                .execute(
+                    "INSERT INTO anchors (memory_id, path)
+                     VALUES ((SELECT id FROM memories WHERE uid = ?1), ?2)",
+                    params![uid, path],
+                )
+                .unwrap();
+        }
+    }
+
+    fn put_injection(s: &Store, at: i64, session: Option<&str>, uids: &str) {
+        s.conn
+            .execute(
+                "INSERT INTO injections (at, project, budget, est_tokens, memory_uids, via, session_id)
+                 VALUES (?1, '/w/p', 100, 40, ?2, 'hook', ?3)",
+                params![at, uids, session],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn session_injections_link_by_id_and_judge_use_conservatively() {
+        let mut s = Store::open_in_memory().unwrap();
+        put_session(
+            &mut s,
+            "/a",
+            &[
+                ev("a", 1, 1_000, StoredKind::UserText, "go"),
+                ev(
+                    "a",
+                    2,
+                    2_000,
+                    StoredKind::ToolCall,
+                    r#"{"file_path":"/w/p/src/lib.rs"}"#,
+                ),
+                ev(
+                    "a",
+                    3,
+                    3_000,
+                    StoredKind::ToolCall,
+                    r#"{"command":"cargo test \"x\""}"#,
+                ),
+            ],
+        );
+        put_memory(&s, "m-file", "gotcha", "lib is odd", Some("src/lib.rs"));
+        put_memory(&s, "m-cmd", "procedure", "`cargo test \"x\"`", None);
+        put_memory(&s, "m-none", "decision", "unrelated", Some("src/other.rs"));
+        put_memory(&s, "m-late", "gotcha", "touched before", Some("src/lib.rs"));
+        put_injection(
+            &s,
+            1_500,
+            Some("a"),
+            r#"["m-file","m-cmd","m-none","gone"]"#,
+        );
+        // After the only matching call: nothing later touches the file.
+        put_injection(&s, 2_500, Some("a"), r#"["m-late"]"#);
+        put_injection(&s, 1_500, Some("other"), r#"["m-file"]"#);
+        let inj = s.session_injections("a").unwrap();
+        assert_eq!(inj.len(), 2);
+        assert!(!inj[0].by_window);
+        assert_eq!((inj[0].via.as_str(), inj[0].est_tokens), ("hook", 40));
+        let used: Vec<_> = inj[0]
+            .memories
+            .iter()
+            .map(|m| (m.uid.as_str(), m.used))
+            .collect();
+        assert_eq!(
+            used,
+            [
+                ("m-file", Some(true)),
+                ("m-cmd", Some(true)),
+                ("m-none", None)
+            ],
+            "deleted memories are skipped"
+        );
+        assert_eq!(
+            inj[1].memories[0].used, None,
+            "the touch predates this pack"
+        );
+        assert!(s.session_injections("nope").unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_injections_window_match_needs_to_be_unambiguous() {
+        let mut s = Store::open_in_memory().unwrap();
+        put_session(
+            &mut s,
+            "/a",
+            &[
+                ev("a", 1, 100_000, StoredKind::UserText, "x"),
+                ev("a", 2, 200_000, StoredKind::UserText, "y"),
+            ],
+        );
+        // Overlaps "a" in the same project from 150s on.
+        put_session(
+            &mut s,
+            "/b",
+            &[
+                ev("b", 1, 250_000, StoredKind::UserText, "x"),
+                ev("b", 2, 400_000, StoredKind::UserText, "y"),
+            ],
+        );
+        put_memory(&s, "m1", "gotcha", "t", None);
+        put_injection(&s, 120_000, None, r#"["m1"]"#); // only a
+        put_injection(&s, 195_000, None, r#"["m1"]"#); // a and b: ambiguous
+        put_injection(&s, 300_000, None, r#"["m1"]"#); // only b
+        put_injection(&s, 900_000, None, r#"["m1"]"#); // neither
+        let a = s.session_injections("a").unwrap();
+        assert_eq!(
+            a.iter().map(|i| (i.id, i.by_window)).collect::<Vec<_>>(),
+            [(1, true)]
+        );
+        let b = s.session_injections("b").unwrap();
+        assert_eq!(b.iter().map(|i| i.id).collect::<Vec<_>>(), [3]);
     }
 }

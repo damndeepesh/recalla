@@ -187,6 +187,12 @@ recalla unshare <id>              # stop sharing; the file is removed on the nex
 
 Projects match by git remote, so memories for a repo you have not cloned stay dormant. Files are redacted on both sides and never carry transcript paths. A teammate's memory text does enter your agent's context (labelled, archivable), and history keeps anything you later unshare. Details: [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) D-040.
 
+## Agent trace
+
+`recalla trace <session> [--json] [--otlp FILE]` shows what each agent in a Claude Code session (main plus sub-agents) did: tool calls, errors, tokens, the memories it was injected with, and diagnose findings. `--json` is a stable schema (`schema: 1`); `--otlp FILE` writes OTLP JSON traces to a file for your own tooling. Nothing is sent anywhere. The dashboard session page has the same tree in an Agents panel.
+
+Limits: token data exists for Claude Code only (Codex and opencode show none); tokens, not dollars; the first backfill after upgrading re-reads Claude transcripts to fill the new fields.
+
 ## Dashboard
 
 `recalla ui` opens a local dashboard served by the same binary. Nothing to install, no build step. Stop it with Ctrl-C.
