@@ -9,6 +9,11 @@ rm -rf "$W"
 mkdir -p "$W/proj/src" "$W/claude/projects/-tmp-e2e" "$W/data"
 PROJ=$W/proj
 D=$W/data
+# Hermetic: every default path (~/.claude, ~/.codex, OpenCode's XDG dirs) resolves inside $W, so the
+# machine's real agent data can never be read. REAL_HOME is only used for the read-only settings template.
+REAL_HOME=$HOME
+mkdir -p "$W/home"
+export HOME="$W/home" XDG_DATA_HOME="$W/home/.local/share" XDG_CONFIG_HOME="$W/home/.config" XDG_STATE_HOME="$W/home/.local/state"
 P=0
 F=0
 pass() {
@@ -189,7 +194,7 @@ $B check --project "$PROJ" --data-dir "$D2" 2>&1 | grep -q '1 newly stale'; ok "
 
 echo "== 8. hooks: settings safety and hook behaviour"
 # Use the real settings as the template when present (read-only copy), else a synthetic one.
-SRC=$HOME/.claude/settings.json
+SRC=$REAL_HOME/.claude/settings.json
 [ -f "$SRC" ] || { SRC=$W/synthetic-settings.json; echo '{"model":"x","hooks":{"SessionStart":[],"PreToolUse":[{"hooks":[]}],"PostToolUse":[{"hooks":[]}],"Stop":[]}}' > "$SRC"; }
 # The real file may already have Recalla installed; strip our entries so the template is the "before" state.
 cp "$SRC" "$W/template.json"
