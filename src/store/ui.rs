@@ -314,6 +314,8 @@ pub struct MemoryRow {
     /// First stale reason among the memory's anchors.
     pub stale_reason: Option<String>,
     pub first_source: Option<SourceRef>,
+    /// The teammate who shared it, when it came from a team file.
+    pub team_author: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -447,7 +449,9 @@ const MEMORY_ROW_COLS: &str = "m.id, m.uid, m.kind, substr(m.text, 1, ?RAW), m.s
     m.scope_path, m.status, m.confidence, m.importance, m.seen_count, m.created_at, m.updated_at,
     (SELECT count(*) FROM anchors a WHERE a.memory_id = m.id),
     (SELECT a.stale_reason FROM anchors a
-      WHERE a.memory_id = m.id AND a.stale_reason IS NOT NULL ORDER BY a.id LIMIT 1)";
+      WHERE a.memory_id = m.id AND a.stale_reason IS NOT NULL ORDER BY a.id LIMIT 1),
+    (SELECT COALESCE(p.harness, 'unknown') FROM provenance p
+      WHERE p.memory_id = m.id AND p.origin = 'team' ORDER BY p.id LIMIT 1)";
 
 /// Base row plus its memory id (for the follow-up provenance lookup).
 fn memory_row(r: &Row<'_>) -> rusqlite::Result<(i64, MemoryRow)> {
@@ -468,6 +472,7 @@ fn memory_row(r: &Row<'_>) -> rusqlite::Result<(i64, MemoryRow)> {
             anchor_count: get_u64(r, 12)?,
             stale_reason: opt_clean(r.get(13)?),
             first_source: None,
+            team_author: opt_clean(r.get(14)?),
         },
     ))
 }

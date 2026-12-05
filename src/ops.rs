@@ -267,6 +267,48 @@ fn provenance_rows<'a>(
     Ok(prov)
 }
 
+/// What a team provenance entry shows: who shared it, when, for which repo.
+struct TeamInfo {
+    author: String,
+    shared: String,
+    project: Option<String>,
+}
+
+impl TeamInfo {
+    fn line(&self) -> String {
+        format!(
+            "  team: shared by {} on {} (project {})",
+            self.author,
+            self.shared,
+            self.project.as_deref().unwrap_or("unknown")
+        )
+    }
+}
+
+/// One [`TeamInfo`] per `team` provenance entry of `m`, in order.
+fn team_infos(store: &Store, m: &Memory) -> Result<Vec<TeamInfo>, String> {
+    let project = match &m.scope {
+        Scope::Project(key) | Scope::Module { project: key, .. } => key
+            .strip_prefix(crate::team::DORMANT_PREFIX)
+            .map(str::to_owned)
+            .or_else(|| crate::team::portable_id(Path::new(key))),
+        Scope::Global => None,
+    };
+    Ok(store
+        .team_entries(&m.uid)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(author, at)| TeamInfo {
+            author: clean(&author),
+            shared: crate::harness::format_rfc3339_ms(at).map_or_else(
+                || "unknown date".to_owned(),
+                |d| d.chars().take(10).collect(),
+            ),
+            project: project.as_deref().map(clean),
+        })
+        .collect())
+}
+
 /// Provenance text for a memory id prefix (`json` selects the format).
 ///
 /// # Errors
@@ -298,6 +340,7 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
     let prov = provenance_rows(store, &m, sources)?;
     let rels = relation_lines(store, &m)?;
     let extractor = store.memory_extractor(&m.uid).map_err(|e| e.to_string())?;
+    let mut team = team_infos(store, &m)?.into_iter();
     if json {
         return Ok(Why::Found(format!(
             "{}\n",
@@ -309,7 +352,11 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
                 "seen_count": m.seen_count, "status": m.status.to_string(),
                 "extractor": extractor,
                 "provenance": prov.iter().map(|(p, file, events)| json!({
-                    "origin": p.origin.to_string(), "harness": p.harness.as_deref().map(clean),
+                    "origin": p.origin.to_string(),
+                    "harness": p.harness.as_deref().map(clean).filter(|_| p.origin != Origin::Team),
+                    "team": (p.origin == Origin::Team).then(|| team.next()).flatten().map(|t| json!({
+                        "author": t.author, "shared_at": t.shared, "project": t.project,
+                    })),
                     "session": p.session_id.as_deref().map(|s| prefix(s, 8)),
                     "source_file": file, "line": p.line,
                     "events": events.iter().map(|e| truncate_chars(e, EVENT_CHARS)).collect::<Vec<_>>(),
@@ -338,6 +385,12 @@ pub fn why(store: &Store, id: &str, json: bool, sources: bool) -> Result<Why, St
     }
     lines.push("provenance".to_owned());
     for (p, file, events) in &prov {
+        if p.origin == Origin::Team {
+            if let Some(t) = team.next() {
+                lines.push(t.line());
+                continue;
+            }
+        }
         let line = p.line.map_or_else(|| "?".to_owned(), |l| l.to_string());
         lines.push(format!(
             "  {} {} {} line {line} ({})",
@@ -574,3 +627,74 @@ pub fn clean(s: &str) -> String {
 
 /// Longest cleaned field.
 const CLEAN_MAX: usize = 500;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "/work/app";
+
+    fn team_store() -> (Store, String) {
+        let mut store = Store::open_in_memory().unwrap();
+        let new = NewMemory {
+            kind: Kind::Decision,
+            text: "Use sqlite for the index".into(),
+            scope: Scope::Project(KEY.into()),
+            confidence: 0.8,
+            importance: 2,
+        };
+        let prov = Provenance {
+            harness: Some("Alice".into()),
+            ..Provenance::new(Origin::Team)
+        };
+        // 2026-03-04T05:06:07Z
+        store
+            .import_team(&new, &prov, 1_772_600_767_000, &[])
+            .unwrap();
+        let uid = store.search_any("sqlite", &Filter::default(), 5).unwrap()[0]
+            .memory
+            .uid
+            .clone();
+        (store, uid)
+    }
+
+    #[test]
+    fn why_names_the_teammate_instead_of_a_transcript() {
+        let (store, uid) = team_store();
+        let Why::Found(text) = why(&store, &uid[..8], false, true).unwrap() else {
+            panic!("not found");
+        };
+        assert!(
+            text.contains("team: shared by Alice on 2026-03-04 (project"),
+            "{text}"
+        );
+        assert!(!text.contains("line ?"), "{text}");
+        let Why::Found(json) = why(&store, &uid[..8], true, true).unwrap() else {
+            panic!("not found");
+        };
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let p = &v["provenance"][0];
+        assert_eq!(p["origin"], "team");
+        assert_eq!(p["team"]["author"], "Alice");
+        assert_eq!(p["team"]["shared_at"], "2026-03-04");
+        assert!(p["harness"].is_null());
+    }
+
+    #[test]
+    fn packs_label_team_memories_and_forget_removes_them() {
+        let (mut store, uid) = team_store();
+        let args = PackArgs {
+            budget: 1000,
+            project: Some(KEY.into()),
+            query: None,
+            no_log: true,
+            via: Via::Cli,
+            session_id: None,
+        };
+        let (p, _) = pack_preview(&store, &args).unwrap();
+        assert!(p.markdown.contains("(team: Alice)"), "{}", p.markdown);
+        store.archive(&uid).unwrap();
+        let (p, _) = pack_preview(&store, &args).unwrap();
+        assert!(p.markdown.is_empty());
+    }
+}

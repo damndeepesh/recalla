@@ -19,6 +19,7 @@ use crate::model::{Memory, Scope};
 use crate::paths;
 use crate::store::{Store, StoreError};
 
+pub(crate) use rebuild::taint;
 pub use rebuild::{Dropped, RebuildError, RebuildReport, rebuild};
 
 /// Longest readable part of a project slug.
@@ -146,13 +147,22 @@ const DURABLE_MAX: usize = 64;
 
 /// tmp + (fsync) + rename, creating parents 0700 and the file 0600.
 fn write_atomic(path: &Path, bytes: &[u8], durable: bool) -> Result<(), MirrorError> {
-    let io_err = MirrorError::io(path);
     if let Some(parent) = path.parent() {
         paths::ensure_dir(parent).map_err(MirrorError::io(parent))?;
     }
+    replace_file(path, bytes, durable).map_err(MirrorError::io(path))
+}
+
+/// Replaces `path` (whose parent must exist) via a fresh `create_new` tmp
+/// file (0600) + (fsync) + rename. Never writes through a symlink: a link at
+/// the tmp path is removed, one at `path` is replaced, not followed.
+///
+/// # Errors
+/// Any I/O failure; the tmp file is cleaned up.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     let tmp = path.with_extension("md.tmp");
     match fs::remove_file(&tmp) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_err(e)),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     let mut opts = OpenOptions::new();
@@ -169,11 +179,10 @@ fn write_atomic(path: &Path, bytes: &[u8], durable: bool) -> Result<(), MirrorEr
             Ok(())
         })
         .and_then(|()| fs::rename(&tmp, path));
-    if let Err(e) = result {
+    if result.is_err() {
         let _ = fs::remove_file(&tmp);
-        return Err(io_err(e));
     }
-    Ok(())
+    result
 }
 
 /// Every `.md` file under `dir`, sorted, not following symlinks.

@@ -1104,6 +1104,7 @@ fn startup_prepare_reports_upgrades_once() {
          DROP INDEX memories_seen; DROP INDEX memories_confidence;
          DROP INDEX provenance_session;
          DROP TABLE llm_extract_state; ALTER TABLE provenance DROP COLUMN extractor;
+         ALTER TABLE memories DROP COLUMN shared_at;
          PRAGMA user_version = 7;",
     )
     .unwrap();
@@ -1817,4 +1818,53 @@ fn sync_failure_is_generic_and_the_slot_is_released() {
         "a failed job frees the slot"
     );
     wait_for_job(&api);
+}
+
+#[test]
+fn team_memories_expose_origin_and_author() {
+    let env = Env::new();
+    recalla::ui::prepare(&env.data, |_| {}).unwrap();
+    let new = NewMemory {
+        kind: Kind::Decision,
+        text: "Use sqlite for the index".into(),
+        scope: Scope::Project("team:github.com/org/app".into()),
+        confidence: 0.8,
+        importance: 2,
+    };
+    let prov = Provenance {
+        harness: Some("Alice <b>x</b>".into()),
+        ..Provenance::new(Origin::Team)
+    };
+    let mut store = env.store();
+    store.import_team(&new, &prov, 1_000, &[]).unwrap();
+    store
+        .insert(
+            &NewMemory {
+                text: "My own note".into(),
+                scope: Scope::Global,
+                ..new
+            },
+            &Provenance::new(Origin::Remember),
+        )
+        .unwrap();
+    drop(store);
+    let api = Api::serve(env, false);
+    let all = api.ok("/api/memories?limit=50");
+    let rows = items(&all);
+    let find = |text: &str| rows.iter().find(|m| m["text"] == text).unwrap().clone();
+    let team = find("Use sqlite for the index");
+    assert_eq!(team["origin"], "team");
+    assert_eq!(
+        team["team_author"], "Alice <b>x</b>",
+        "raw text; the UI escapes"
+    );
+    let own = find("My own note");
+    assert_eq!(
+        (own["origin"].as_str(), own["team_author"].clone()),
+        (Some("local"), Value::Null)
+    );
+    let uid = team["uid"].as_str().unwrap();
+    let detail = api.ok(&format!("/api/memories/{uid}"));
+    assert_eq!(detail["origin"], "team");
+    assert_eq!(detail["provenance"][0]["origin"], "team");
 }

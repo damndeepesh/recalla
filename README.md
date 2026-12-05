@@ -106,7 +106,7 @@ Apple M2, reproducible from a checkout.
 | Binary size                                           | 10 MB (each language grammar is a cargo feature)                                                                                      | `cargo build --release`          |
 | Extraction quality                                    | precision 1.00, recall 1.00 on a hand-labeled **synthetic** set of 52 labels. This is a regression gate, not a claim about your logs. | `cargo test --test extract_eval` |
 
-`make e2e` runs 88 end-to-end checks on the release binary: planted secrets never reach the database, hooks never touch your other settings, MCP works in both protocol versions, anchors flag the right function, and the mirror rebuilds identically.
+`make e2e` runs 109 end-to-end checks on the release binary: planted secrets never reach the database, hooks never touch your other settings, MCP works in both protocol versions, anchors flag the right function, and the mirror rebuilds identically.
 
 ## Known limits
 
@@ -172,6 +172,20 @@ Every memory is also written as a plain markdown file under `<data dir>/mirror/`
 If the database is lost or damaged, `recalla rebuild --from-mirror` restores the memory layer from these files. It is safe to run while Claude Code or `recalla mcp` are running: it takes a `VACUUM INTO` backup (`recalla.db.bak-<time>`) and replaces the memory layer in one transaction. Events and sources are kept.
 
 Before touching anything it refuses the whole rebuild if any file is malformed, was edited (its id no longer matches its text), contains unredacted secrets or control characters, or has out-of-range values. The dry run reports how many memories are global, how many belong to each project, and which database memories are missing from the mirror; removing those needs `--yes --allow-drop`. Format: [ARCHITECTURE.md](ARCHITECTURE.md#mirror-mirror-recalla-mirrorrebuild).
+
+## Team sync
+
+Share chosen memories through a git repo your team already has. No server; `sync` is the only command that touches the network, and only through `git`.
+
+```bash
+recalla share <id>                # opt in one decision/convention/gotcha/architecture memory
+recalla sync --repo ~/code/app    # pull, import teammates' memories, export yours, push (--dry-run first)
+recalla search "" --project app   # teammates' memories show as (team: author)
+recalla forget <id>               # archive a teammate memory you disagree with
+recalla unshare <id>              # stop sharing; the file is removed on the next sync
+```
+
+Projects match by git remote, so memories for a repo you have not cloned stay dormant. Files are redacted on both sides and never carry transcript paths. A teammate's memory text does enter your agent's context (labelled, archivable), and history keeps anything you later unshare. Details: [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) D-040.
 
 ## Dashboard
 

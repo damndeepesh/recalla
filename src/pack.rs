@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use crate::model::{Kind, Memory, Status};
+use crate::model::{Kind, Memory, Origin, Status};
 
 /// Longest memory text (in chars) shown on one pack line.
 const MAX_LINE_CHARS: usize = 300;
@@ -443,8 +443,23 @@ const fn section(m: &Memory) -> usize {
     }
 }
 
-/// `- text [uid8]`, with ` (N×)` for procedures seen more than once and
-/// ` (reason)` for a stale memory.
+/// Longest teammate name shown in a pack label.
+const MAX_AUTHOR_CHARS: usize = 40;
+
+/// The teammate who shared `m`, cleaned for a one-line label. `None` for a
+/// memory that did not come from a team file (or has no usable name).
+fn team_author(m: &Memory) -> Option<String> {
+    let p = m.provenance.iter().find(|p| p.origin == Origin::Team)?;
+    let name = one_line(p.harness.as_deref().unwrap_or("unknown"), MAX_AUTHOR_CHARS);
+    Some(if name.is_empty() {
+        "unknown".to_owned()
+    } else {
+        name
+    })
+}
+
+/// `- text [uid8]`, with ` (N×)` for procedures seen more than once,
+/// ` (reason)` for a stale memory and ` (team: author)` for a teammate's.
 /// `None` for a memory with no visible text.
 fn item(m: &Memory) -> Option<(String, String)> {
     let text = one_line(&m.text, MAX_LINE_CHARS);
@@ -463,7 +478,10 @@ fn item(m: &Memory) -> Option<(String, String)> {
         .filter(|r| !r.is_empty() && m.status == Status::NeedsReverify)
         .map_or_else(String::new, |r| format!(" ({r})"));
     let uid8: String = m.uid.chars().take(8).collect();
-    Some((format!("- {text}{seen}{reason} [{uid8}]"), text))
+    let team = team_author(m)
+        .map(|a| format!(" (team: {a})"))
+        .unwrap_or_default();
+    Some((format!("- {text}{seen}{reason} [{uid8}]{team}"), text))
 }
 
 /// Procedures whose backticked commands all appear in the project's own
@@ -591,7 +609,10 @@ pub fn build(
             decisions.push(decision);
             continue;
         }
-        let command = is_bare_command(m);
+        // A teammate's command keeps its own labelled line and is never
+        // treated as a rarely-run habit.
+        let team = team_author(m).is_some();
+        let command = is_bare_command(m) && !team;
         if command && m.seen_count < MIN_COMMAND_USES && !query_hits.contains_key(&m.uid) {
             decision.dropped = Some(Dropped::RareCommand);
             decisions.push(decision);
@@ -695,6 +716,7 @@ fn pack_json(label: &str, budget: usize, est: usize, included: &[(&Memory, Strin
                 "confidence": (f64::from(m.confidence) * 100.0).round() / 100.0,
                 "seen_count": m.seen_count,
                 "status": m.status.to_string(),
+                "team_author": team_author(m),
             })
         })
         .collect();
@@ -736,6 +758,40 @@ mod tests {
         let line = item(&mems[0]).unwrap().0;
         assert_eq!(one, est_tokens(&line) + est_tokens(&header("", 0, 0)));
         assert_eq!(unbounded_tokens(&[]), est_tokens(&header("", 0, 0)));
+    }
+
+    #[test]
+    fn team_memories_are_labelled_counted_and_never_rare() {
+        let team = |m: &mut Memory, author: &str| {
+            m.provenance = vec![crate::model::Provenance {
+                harness: Some(author.into()),
+                ..crate::model::Provenance::new(Origin::Team)
+            }];
+        };
+        let mut a = mem("a", Kind::Decision, "Use sqlite for the index");
+        team(&mut a, "Alice\n[evil]");
+        let mut b = mem("b", Kind::Procedure, "`cargo test`");
+        team(&mut b, "bob");
+        let own = mem("c", Kind::Fact, "Plain fact");
+        let p = pack(&[a.clone(), b, own.clone()], 4000);
+        assert!(
+            p.markdown.contains("[a0000000] (team: Alice [evil])"),
+            "{}",
+            p.markdown
+        );
+        assert!(p.markdown.contains("- `cargo test` [b0000000] (team: bob)"));
+        assert!(
+            p.markdown.contains("- Plain fact [c0000000]\n")
+                || p.markdown.ends_with("- Plain fact [c0000000]")
+        );
+        assert_eq!(p.included_uids.len(), 3);
+        assert_eq!(p.est_tokens, est_tokens(&p.markdown));
+        assert_eq!(p.json["memories"][0]["team_author"], "Alice [evil]");
+        // The label is part of the budget: a tight budget drops it whole.
+        let line = item(&a).unwrap().0;
+        assert!(line.ends_with("(team: Alice [evil])"));
+        assert!(pack(&[a], 20).markdown.is_empty());
+        let _ = own;
     }
 
     #[test]

@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added
 - `recalla extract --llm [--yes] [--dry-run] [--max-chunks N] [--json]`: opt-in second extraction pass through your own `claude` CLI (subscription, no API key). Shows an estimate and asks first; resumable after a usage limit; adds self-contained memories at confidence <= 0.6 tagged `extractor=llm` (shown by `why`). Never demotes existing memories (D-033).
 
+### Added (team sync)
+- `recalla share <id>` / `recalla unshare <id>`: opt one decision, convention, gotcha or architecture memory into team sharing (never preferences).
+- `recalla sync --repo DIR [--dry-run]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched ones stay dormant until a checkout exists. Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
+- Team memories enter packs labelled `(team: author)`; `why` shows author and date, `doctor` reports team state, and the dashboard badges team memories.
+
 ### Added (diagnose)
 - `recalla diagnose`: finds repeated failures, same-error retries, edit churn and failed stretches in past Claude, Codex and opencode sessions (current project, last 30 days by default; `--all`, `--all-time`, `--session`, `--json`). The session page in `recalla ui` lists a session's findings. `--remember` (opt-in) stores a gotcha with the failing command, never its output, for commands that failed repeatedly in 2+ sessions (D-036).
 

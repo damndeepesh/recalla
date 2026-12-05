@@ -241,6 +241,8 @@ const MIGRATIONS: &[&str] = &[
         prompt_version INTEGER NOT NULL DEFAULT 0
     );
     ALTER TABLE provenance ADD COLUMN extractor TEXT NOT NULL DEFAULT 'rules';",
+    // v10: opt-in team sharing. NULL = private; otherwise when it was shared.
+    "ALTER TABLE memories ADD COLUMN shared_at INTEGER;",
 ];
 
 /// Schema version this build produces.

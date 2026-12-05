@@ -495,6 +495,61 @@ impl Store {
         self.set_status(uid, Status::Archived)
     }
 
+    /// Marks a memory shared with the team (`true`) or private again. Only
+    /// durable, project-scoped kinds can be shared; preferences, tasks and
+    /// global memories never leave the machine. Sharing does not bump
+    /// `updated_at`.
+    ///
+    /// # Errors
+    /// `NotFound` if the memory doesn't exist; `Invalid` if sharing it is not
+    /// allowed.
+    pub fn set_shared(&mut self, uid: &str, shared: bool) -> Result<(), StoreError> {
+        let now = (self.clock)();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require(&tx, uid)?;
+        if shared {
+            let (kind, project): (String, Option<String>) = tx.query_row(
+                "SELECT kind, scope_project FROM memories WHERE uid = ?1",
+                [uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if !matches!(kind.as_str(), "decision" | "fact" | "procedure" | "gotcha") {
+                return Err(StoreError::Invalid(format!(
+                    "a {kind} memory can't be shared"
+                )));
+            }
+            if project.is_none() {
+                return Err(StoreError::Invalid(
+                    "global memories can't be shared; promote it to a project first".to_owned(),
+                ));
+            }
+        }
+        tx.execute(
+            "UPDATE memories SET shared_at = ?2 WHERE uid = ?1",
+            params![uid, shared.then_some(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// When the memory was shared, or `None` if private or unknown.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn shared_at(&self, uid: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT shared_at FROM memories WHERE uid = ?1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Makes a memory active again, clearing any supersede link.
     ///
     /// # Errors
@@ -572,6 +627,31 @@ mod tests {
     fn opens_in_memory_at_current_schema() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(store.user_version().unwrap(), schema_version());
+    }
+
+    #[test]
+    fn share_rules() {
+        let mut store = Store::open_in_memory().unwrap();
+        let p = Provenance::new(Origin::Remember);
+        let global = mem("global fact");
+        let guid = store.insert(&global, &p).unwrap().uid().to_owned();
+        assert!(store.set_shared(&guid, true).is_err(), "global");
+        let mut proj = mem("proj fact");
+        proj.scope = Scope::Project("p".into());
+        let u = store.insert(&proj, &p).unwrap().uid().to_owned();
+        store.set_shared(&u, true).unwrap();
+        assert!(store.shared_at(&u).unwrap().is_some());
+        store.set_shared(&u, false).unwrap();
+        assert_eq!(store.shared_at(&u).unwrap(), None);
+        let mut pref = mem("a pref");
+        pref.kind = Kind::Preference;
+        pref.scope = Scope::Project("p".into());
+        let pu = store.insert(&pref, &p).unwrap().uid().to_owned();
+        assert!(store.set_shared(&pu, true).is_err(), "preference");
+        assert!(matches!(
+            store.set_shared("nope", true),
+            Err(StoreError::NotFound(_))
+        ));
     }
 
     fn mem(text: &str) -> NewMemory {

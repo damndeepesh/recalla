@@ -239,6 +239,8 @@ pub(super) fn memory_row_json(m: &MemoryRow) -> Value {
         "anchor_count": m.anchor_count,
         "stale_reason": m.stale_reason,
         "first_source": m.first_source.as_ref().map(source_json),
+        "origin": if m.team_author.is_some() { "team" } else { "local" },
+        "team_author": m.team_author,
     })
 }
 

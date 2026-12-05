@@ -5,9 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use super::{MEMORY_COLS, Store, StoreError, memory_from_row, parse_col};
+use super::{MEMORY_COLS, Store, StoreError, memory_from_row, parse_col, require};
 use crate::model::{self, Anchor, Memory, Origin, Provenance};
 
 /// A memory with everything the mirror file carries: its provenance and
@@ -92,6 +92,175 @@ impl Store {
             .prepare("SELECT uid FROM memories")?
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?)
+    }
+
+    /// Memories marked shared and still live (not archived or superseded),
+    /// each with its `shared_at`, oldest first, in full.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn shared_docs(&self) -> Result<Vec<(FullMemory, i64)>, StoreError> {
+        let docs = load_full(
+            &self.conn,
+            "m.shared_at IS NOT NULL AND m.status IN ('active', 'needs_reverify')",
+        )?;
+        docs.into_iter()
+            .map(|d| {
+                let at = self
+                    .shared_at(&d.memory.uid)?
+                    .ok_or_else(|| StoreError::Invalid("shared memory lost its mark".into()))?;
+                Ok((d, at))
+            })
+            .collect()
+    }
+
+    /// Own project memories that are not (or no longer) shared: unshared,
+    /// archived or superseded, excluding memories that exist only because a
+    /// team file was imported (no local provenance).
+    /// Used to retract the team files they once produced.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn retractable_docs(&self) -> Result<Vec<FullMemory>, StoreError> {
+        load_full(
+            &self.conn,
+            "m.scope_project IS NOT NULL
+             AND m.kind IN ('decision', 'fact', 'procedure', 'gotcha')
+             AND NOT (m.shared_at IS NOT NULL AND m.status IN ('active', 'needs_reverify'))
+             AND EXISTS (SELECT 1 FROM provenance t
+                         WHERE t.memory_id = m.id AND t.origin <> 'team')",
+        )
+    }
+
+    /// Live memories kept under a dormant `team:<id>` key (their repository
+    /// had no local checkout when imported), in full.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn dormant_docs(&self) -> Result<Vec<FullMemory>, StoreError> {
+        load_full(
+            &self.conn,
+            "m.scope_project LIKE 'team:%' ESCAPE '\\'
+             AND m.status IN ('active', 'needs_reverify')",
+        )
+    }
+
+    /// `(shared by you, received from teammates, still dormant)`: live
+    /// memories marked shared, live memories with a `team` provenance entry,
+    /// and live ones under a dormant `team:` key.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn team_counts(&self) -> Result<(u64, u64, u64), StoreError> {
+        let (a, b, c): (i64, i64, i64) = self.conn.query_row(
+            "SELECT
+               COALESCE(SUM(m.shared_at IS NOT NULL), 0),
+               COALESCE(SUM(EXISTS (SELECT 1 FROM provenance p
+                                    WHERE p.memory_id = m.id AND p.origin = 'team')), 0),
+               COALESCE(SUM(m.scope_project LIKE 'team:%' ESCAPE '\\'), 0)
+             FROM memories m WHERE m.status IN ('active', 'needs_reverify')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok((a.unsigned_abs(), b.unsigned_abs(), c.unsigned_abs()))
+    }
+
+    /// `(author, shared_at)` of each `team` provenance entry of a memory,
+    /// oldest first. The author is stored in the entry's `harness` column.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn team_entries(&self, uid: &str) -> Result<Vec<(String, i64)>, StoreError> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT COALESCE(p.harness, 'unknown'), p.created_at
+                 FROM provenance p JOIN memories m ON m.id = p.memory_id
+                 WHERE m.uid = ?1 AND p.origin = 'team' ORDER BY p.id",
+            )?
+            .query_map([uid], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Every distinct project key any memory is scoped to.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn project_keys(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT DISTINCT scope_project FROM memories
+                 WHERE scope_project IS NOT NULL ORDER BY scope_project",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Stores a memory received from a teammate. A new memory gets fresh
+    /// local timestamps, `seen_count` 1 and `anchors`. One that already exists
+    /// (same uid) only gains the `team` provenance entry (`prov`, recorded at
+    /// `at`); its `seen_count`, `updated_at`, status and anchors are left
+    /// alone. Re-importing the same file changes nothing. Returns whether the
+    /// memory was new.
+    ///
+    /// # Errors
+    /// `Invalid` if `new` violates model invariants; `Sqlite` on failure.
+    pub fn import_team(
+        &mut self,
+        new: &model::NewMemory,
+        prov: &Provenance,
+        at: i64,
+        anchors: &[Anchor],
+    ) -> Result<bool, StoreError> {
+        new.validate()
+            .map_err(|e| StoreError::Invalid(e.to_owned()))?;
+        let now = (self.clock)();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let uid = model::uid(new.kind, &new.scope, &new.text);
+        let fresh = tx
+            .query_row("SELECT 1 FROM memories WHERE uid = ?1", [&uid], |_| Ok(()))
+            .optional()?
+            .is_none();
+        if fresh {
+            let (project, path) = new.scope.parts();
+            tx.execute(
+                "INSERT INTO memories (uid, kind, text, scope_key, scope_project, scope_path,
+                     confidence, importance, created_at, updated_at, valid_from)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)",
+                params![
+                    uid,
+                    new.kind.as_str(),
+                    new.text,
+                    new.scope.to_string(),
+                    project,
+                    path,
+                    new.confidence,
+                    new.importance,
+                    now
+                ],
+            )?;
+        }
+        let id = require(&tx, &uid)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO provenance (memory_id, origin, harness, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id, prov.origin.as_str(), prov.harness, at],
+        )?;
+        if fresh {
+            for a in anchors {
+                tx.execute(
+                    "INSERT OR IGNORE INTO anchors
+                         (memory_id, path, symbol, lang, content_hash, git_commit)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![id, a.path, a.symbol, a.lang, a.content_hash, a.git_commit],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(fresh)
     }
 
     /// Writes a consistent copy of the database to `target` with

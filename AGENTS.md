@@ -15,7 +15,7 @@ Local-first memory engine for coding agents. It backfills session history into a
 - `make build`: release binary (`target/release/recalla`)
 - `make perf`: SPEC perf targets on synthetic data (release, ignored tests in `tests/perf.rs`, ~1 min; results in ARCHITECTURE.md)
 - `make secrets`: gitleaks over full history (also a CI job)
-- `make e2e`: end-to-end functional checklist on the release binary (88 checks)
+- `make e2e`: end-to-end functional checklist on the release binary (109 checks)
 - `make live`: live round trip with the real `claude` (and `codex`) CLIs, scratch data dir; needs installed hooks, not in CI
 - `recalla backfill [--dir P]... [--session ID|FILE]... [--list] [--pick] [--harness claude|codex|opencode|all] [--root R] [--codex-root C] [--opencode-root O] [--data-dir D] [--no-archive] [--no-extract] [--dry-run] [--json]`: import + extract
 - `recalla extract [--rebuild]` / `recalla search <q> [--kind K] [--project P]`: re-extract / inspect memories
@@ -24,6 +24,8 @@ Local-first memory engine for coding agents. It backfills session history into a
 - `recalla check [--project P] [--json]` / `recalla confirm <id>` / `recalla forget <id>`: flag memories whose anchored code changed / re-anchor one / archive a wrong one
 - `recalla diagnose [--session ID|--project P|--all] [--since DAYS|--all-time] [--json] [--remember]`: find repeated failures, retry loops and edit churn in past sessions; `--remember` stores a gotcha (command only) for ones seen in 2+ sessions
 - `recalla promote <id> [--global | --project KEY]`: move a preference/decision/etc. to global or one project (supersedes the original; CLI + UI only, never MCP)
+- `recalla share|unshare <id>`: opt a decision/convention/gotcha/architecture memory in or out of team sharing
+- `recalla sync --repo DIR [--dry-run]`: git-based team sync (pull, import, retract own, export, push); only network use, via git
 - `recalla mirror [--full] [--json]` / `recalla rebuild --from-mirror [DIR] [--yes] [--allow-drop]`: sync the markdown mirror (also automatic; `--no-mirror` on backfill/extract) / restore the memory layer from it (dry run without `--yes`; safe while mcp/hooks run; `VACUUM INTO` backup `recalla.db.bak-<ts>`; `--allow-drop` to remove memories absent from the mirror)
 - `recalla mcp [--data-dir D] [--project P]`: MCP stdio server (tools: recall, remember, review, why)
 - `recalla hooks <install|uninstall|status> [--settings P] [--dry-run] [--file-recall]` / `recalla hook <session-start|capture|pre-tool-use>` (`--file-recall` adds the opt-in PreToolUse recall for Read/Edit/Write/MultiEdit): Claude Code hooks (never block, log to `<data>/log/hook.log`)

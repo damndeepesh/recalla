@@ -218,6 +218,11 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
 - `backfill --harness claude|codex|all` (default all). Each source row records its harness; extraction and packs are harness-agnostic, so one memory carries provenance from both agents.
 - Measured: 11.4 MB in 0.12 s, 451 events.
 
+## Team sync (`team`, `sync_cmd`, `recalla share|unshare|sync`, D-040)
+- `team`: portable project id (normalized `origin` remote, `is_portable_id` strict check), team file export/import, retract, dormant `team:<id>` keys. Files live at `<repo>/recalla/<id-slug>/<uid>.md` in the mirror format minus transcript fields, plus `origin: team` and `author`. Parsing reuses the mirror validator; the directory slug must match the id inside the file; writes refuse symlinks.
+- `sync_cmd::execute` takes a `Git` trait (system git in production, local bare repos in tests): `pull --rebase` (abort and list files on conflict) -> `team::import` (re-redact, adopt dormant memories whose checkout now exists) -> `team::retract` (own files whose memory is unshared or archived) -> `team::export` (shared memories) -> commit -> `push`. `--dry-run` stops before any write.
+- Store: `shared_at` (schema v10) set by `Store::set_shared`; packs include team memories with an `(team: author)` label; `why`, `doctor` and the UI badge surface them. Imported memories carry a `team` provenance entry.
+
 ## Mirror (`mirror`, `recalla mirror|rebuild`)
 
 - Location: `<data>/mirror/global/<kind>/<uid>.md` and `<data>/mirror/projects/<slug>/<kind>/<uid>.md`. `<slug>` = sanitized project basename (`[a-z0-9-]`, max 40) + `-` + first 6 hex of blake3(project key). Names come only from kind, hex uid and slug, never from content. Dirs 0700, files 0600.

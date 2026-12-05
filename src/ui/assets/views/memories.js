@@ -25,6 +25,7 @@ import {
   projects,
   copyIcon,
   provItem,
+  teamFlag,
   KINDS,
   KIND_LABEL,
   STATUS_LABEL,
@@ -285,7 +286,7 @@ function detail(d, { onChange, closeHref, wide }) {
       h(
         "div",
         { class: "pane-bar" },
-        h("div", { class: "cluster" }, kindDot(d.kind), statusFlag(d.status), projectChip(d.scope_project)),
+        h("div", { class: "cluster" }, kindDot(d.kind), statusFlag(d.status), teamFlag(d), projectChip(d.scope_project)),
         close,
       ),
       h("h2", { id: "mem-title", class: "mem-text", tabindex: "-1" }, inline(d.text)),

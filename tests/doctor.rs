@@ -416,6 +416,7 @@ fn json_output_is_stable_and_has_no_missing_fields() {
             "last capture",
             "last injection",
             "mirror",
+            "team",
             "hook log"
         ]
     );
