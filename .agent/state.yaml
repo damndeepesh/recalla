@@ -1,7 +1,7 @@
 updated: 2026-12-05
 milestone: v0.4 (dev)
-branch: feature/team-allowlist
-task: "team-allowlist: per-project approval for team import (sync --allow), built, check+e2e 113 green; awaiting owner go to merge into dev"
+branch: dev
+task: "team-allowlist merged into dev and pushed. Next: v0.4.0 release decision"
 plan: .agent/plans/team-sync.md
 status: done
 done:
