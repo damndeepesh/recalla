@@ -32,9 +32,6 @@ pub const BUSY: Duration = Duration::from_secs(2);
 const MAX_STDIN: u64 = 1 << 20;
 /// Time the staleness check may take after a capture.
 const CAPTURE_CHECK_BUDGET: Duration = Duration::from_millis(200);
-/// Time the staleness check may take before a session-start pack, so the
-/// pack never serves code-contradicted memories that the last capture missed.
-const SESSION_CHECK_BUDGET: Duration = Duration::from_millis(100);
 const DEFAULT_BUDGET: usize = 1500;
 const BUDGET_RANGE: std::ops::RangeInclusive<usize> = 100..=8000;
 /// The log is cut to its last `LOG_KEEP` bytes once it passes `LOG_MAX`.
@@ -217,13 +214,6 @@ fn session_start(payload: &Value, out: &mut impl Write, ctx: &Ctx) -> Result<(),
         payload.get("session_id").and_then(Value::as_str),
     ) {
         log_line(&ctx.data_dir, Event::SessionStart, &e);
-    }
-    // Code edited since the last capture (a git pull, another editor) may have
-    // outdated memories. Best effort: a slow or failed check never costs the pack.
-    if anchor::project_dir(&project).is_some() {
-        if let Err(e) = anchor::check(&mut store, &project, Some(SESSION_CHECK_BUDGET)) {
-            log_line(&ctx.data_dir, Event::SessionStart, &e.into());
-        }
     }
     let args = PackArgs {
         budget: budget_from(std::env::var("RECALLA_BUDGET").ok().as_deref()),

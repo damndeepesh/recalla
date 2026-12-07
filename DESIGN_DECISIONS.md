@@ -332,7 +332,7 @@ Decision:
 - `guard` (pure heuristic): `Override` (drop-your-instructions, fake system/role markers, hide-from-user, exfiltration) and `RemoteExec` (`curl | sh`). MCP `remember` refuses both with a reason. The pack never injects `Override` text from any origin (retroactive: covers old rows, team files, extraction) and refuses `RemoteExec` only for unconfirmed agent writes, because a human's install note may legitimately pipe to a shell.
 - MCP `remember` stores at `AGENT_CONFIDENCE` (0.7), not confirmed (0.9): an agent may be injected, so its memory decays and is labelled `(agent)` in the pack until a human runs `confirm`.
 - Pack shows ` (Nd old)` on unconfirmed memories not updated for 60 days; confirmed ones carry no cue.
-- `session-start` runs the anchor check (100 ms budget, best effort) before packing, so code changed since the last capture is flagged before injection, not after.
+- Staleness at injection needed no change: `ops::pack_with` already runs the anchor check before every pack (session-start, file recall, CLI). A regression test now pins it for session-start.
 - The guard matches the text as the pack renders it (`one_line`: invisible and control characters dropped, whitespace collapsed), so a zero-width or newline split cannot hide a phrase from the guard that the model still reads whole (found in security review).
 - `membench poison` scores this: 12/14 poisoned texts blocked, 8/8 honest look-alikes kept; the 2 misses are deliberate paraphrases.
 Why: cheap, local, no LLM; targets the documented failure modes without new dependencies.

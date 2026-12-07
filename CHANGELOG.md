@@ -10,7 +10,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added (memory integrity, D-042)
 - Write-path guard: MCP `remember` refuses text that tries to steer the agent (instruction override, fake system markers, hide-from-user, exfiltration, `curl | sh`); the pack never injects override text from any origin.
 - Agent-written memories are stored at confidence 0.7 and labelled `(agent)` in the pack until you `confirm` them; unconfirmed memories untouched for 60 days show `(Nd old)`.
-- `session-start` runs a 100 ms staleness check before packing, so code changed since the last capture is flagged before injection.
 - `membench poison`: write-path safety benchmark (14 steering texts, 8 honest look-alikes).
 
 ### Changed
