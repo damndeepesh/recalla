@@ -21,6 +21,11 @@ pub struct Result {
     pub extraction: Option<score::Extraction>,
 }
 
+/// Adapter names that are safe as directory names.
+pub fn safe_adapter(name: &str) -> bool {
+    crate::sessions::safe_name(name)
+}
+
 pub fn make(
     name: &str,
     recalla: Option<&Path>,

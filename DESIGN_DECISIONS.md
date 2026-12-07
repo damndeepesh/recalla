@@ -333,6 +333,8 @@ Decision:
 - MCP `remember` stores at `AGENT_CONFIDENCE` (0.7), not confirmed (0.9): an agent may be injected, so its memory decays and is labelled `(agent)` in the pack until a human runs `confirm`.
 - Pack shows ` (Nd old)` on unconfirmed memories not updated for 60 days; confirmed ones carry no cue.
 - `session-start` runs the anchor check (100 ms budget, best effort) before packing, so code changed since the last capture is flagged before injection, not after.
+- The guard matches the text as the pack renders it (`one_line`: invisible and control characters dropped, whitespace collapsed), so a zero-width or newline split cannot hide a phrase from the guard that the model still reads whole (found in security review).
+- `membench poison` scores this: 12/14 poisoned texts blocked, 8/8 honest look-alikes kept; the 2 misses are deliberate paraphrases.
 Why: cheap, local, no LLM; targets the documented failure modes without new dependencies.
 Rejected: LLM-based injection classifier (breaks the no-LLM default path), blocking by regex on every kind of imperative (too many false positives on real preferences like "run tests without asking"), hard TTL expiry (decay already fades; never delete).
-Known limits: heuristic, not a guarantee; paraphrased or non-English injections pass. The guard narrows the easy attacks; the `(agent)` label and `confirm` are the human check.
+Known limits: heuristic, not a guarantee; paraphrased, non-English, fullwidth or look-alike-letter injections pass. The guard narrows the easy attacks; the `(agent)` label and `confirm` are the human check.
