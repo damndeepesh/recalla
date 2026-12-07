@@ -10,6 +10,7 @@ pub mod cli;
 pub mod diagnose;
 pub mod doctor;
 pub mod extract;
+pub mod guard;
 pub mod harness;
 pub mod hook;
 pub mod hooks_cfg;

@@ -176,11 +176,19 @@ fn remember(args: &Value, ctx: &McpCtx) -> Result<String, String> {
     };
     // Redact before anything is persisted.
     let clean = redact(text).text.into_owned();
+    // A memory is re-injected every session: refuse text that tries to steer
+    // the agent, and say why so a legitimate writer can rephrase.
+    if let Some(sig) = crate::guard::signal(&clean) {
+        return Err(format!(
+            "refused: the text {}; memories hold facts, not instructions to the model",
+            sig.label()
+        ));
+    }
     let new = NewMemory {
         kind,
         text: clean,
         scope,
-        confidence: ops::CONFIRMED_CONFIDENCE,
+        confidence: ops::AGENT_CONFIDENCE,
         importance: REMEMBER_IMPORTANCE,
     };
     let prov = Provenance {
