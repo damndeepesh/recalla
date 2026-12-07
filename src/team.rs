@@ -664,6 +664,29 @@ pub fn allow(data_dir: &Path, team: &str, id: &str) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+const SYNC_FILE: &str = "team-sync.txt";
+
+/// Records a completed `recalla sync` (Unix ms, then the repo path) so
+/// `doctor` can say when the team repo was last synced. Not a secret and not
+/// part of the memory layer, so it lives beside the allow-list, not in SQLite.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn record_sync(data_dir: &Path, repo: &Path, now_ms: i64) -> Result<(), String> {
+    let path = data_dir.join(SYNC_FILE);
+    let body = format!("{now_ms}\t{}\n", repo.display());
+    mirror::replace_file(&path, body.as_bytes(), false)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// `(unix ms, repo path)` of the last completed sync, if any and well formed.
+#[must_use]
+pub fn last_sync(data_dir: &Path) -> Option<(i64, String)> {
+    let body = fs::read_to_string(data_dir.join(SYNC_FILE)).ok()?;
+    let (ms, repo) = body.lines().next()?.split_once('\t')?;
+    Some((ms.parse().ok()?, repo.to_owned()))
+}
+
 /// Imports every team file under `<repo>/recalla/`. Each file is parsed and
 /// verified like a mirror file (stable under `redact`, uid matches content);
 /// refused files are reported and skipped, the rest go in. The portable
@@ -963,6 +986,16 @@ mod tests {
         // Approving later adopts the dormant memory into the local project.
         let r = import(&mut bob, &shared, &approved()).unwrap();
         assert_eq!((r.adopted, r.held.len()), (1, 0));
+    }
+
+    #[test]
+    fn sync_stamp_round_trips_and_ignores_garbage() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(last_sync(dir.path()), None);
+        record_sync(dir.path(), Path::new("/w/team"), 1234).unwrap();
+        assert_eq!(last_sync(dir.path()), Some((1234, "/w/team".to_owned())));
+        fs::write(dir.path().join(SYNC_FILE), "nope").unwrap();
+        assert_eq!(last_sync(dir.path()), None);
     }
 
     #[test]

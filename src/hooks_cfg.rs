@@ -253,6 +253,34 @@ pub fn installed(path: &Path) -> Result<Vec<(&'static str, bool)>, CfgError> {
         .collect())
 }
 
+/// The distinct executables our hook entries call, in settings order.
+///
+/// # Errors
+/// Unreadable or malformed settings.
+pub fn hook_exes(path: &Path) -> Result<Vec<PathBuf>, CfgError> {
+    let mut settings = load(path)?.map_or_else(|| json!({}), |(v, _)| v);
+    let mut exes: Vec<PathBuf> = Vec::new();
+    for (event, sub) in EVENTS {
+        let Some(groups) = settings
+            .pointer_mut(&format!("/hooks/{event}"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for cmd in our_commands(groups, Some(sub)) {
+            let exe = cmd
+                .as_str()
+                .and_then(|c| c.strip_suffix(&format!(" hook {sub}")))
+                .and_then(exe_token)
+                .map(PathBuf::from);
+            if let Some(exe) = exe.filter(|e| !exes.contains(e)) {
+                exes.push(exe);
+            }
+        }
+    }
+    Ok(exes)
+}
+
 /// Parsed settings plus their raw text, or `None` when the file is missing.
 fn load(path: &Path) -> Result<Option<(Value, String)>, CfgError> {
     let raw = match fs::read_to_string(path) {

@@ -34,7 +34,12 @@ impl Rig {
         // A real file standing in for the running binary.
         let exe = fs::canonicalize(dir.path()).unwrap().join("bin/recalla");
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(&exe, "#!/bin/sh\n").unwrap();
+        fs::write(
+            &exe,
+            format!("#!/bin/sh\necho 'recalla {}'\n", recalla::VERSION),
+        )
+        .unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             env: Env::new(),
             dir,
@@ -377,6 +382,48 @@ fn unsynced_mirror_warns_until_synced() {
 }
 
 #[test]
+fn hook_binary_warns_when_hooks_call_an_older_or_missing_build() {
+    let r = healthy();
+    assert_eq!(level(&r.run(), "hook binary"), Level::Ok);
+
+    // Hooks point at a stale install.
+    fs::write(&r.exe, "#!/bin/sh\necho 'recalla 0.0.1'\n").unwrap();
+    let c = r.run();
+    let hb = find(&c, "hook binary");
+    assert_eq!(hb.level, Level::Warn);
+    assert!(hb.detail.contains("v0.0.1"), "{}", hb.detail);
+    assert!(hb.hint.as_deref().unwrap().contains("hooks install"));
+
+    // ...or at a binary that is gone.
+    fs::remove_file(&r.exe).unwrap();
+    let hb = find(&r.run(), "hook binary").clone();
+    assert_eq!(hb.level, Level::Warn);
+    assert!(hb.detail.contains("does not run"), "{}", hb.detail);
+
+    // No hooks: nothing to compare.
+    let bare = Rig::new();
+    assert_eq!(level(&bare.run(), "hook binary"), Level::Skip);
+}
+
+#[test]
+fn team_check_reports_the_last_sync_or_that_there_was_none() {
+    let r = healthy();
+    let c = r.run();
+    assert_eq!(level(&c, "team"), Level::Ok);
+    assert_eq!(find(&c, "team").detail, "not in use");
+
+    recalla::team::record_sync(&r.env.data, Path::new("/w/team"), NOW - 3 * 3_600_000).unwrap();
+    let c = r.run();
+    let t = find(&c, "team");
+    assert_eq!(t.level, Level::Ok);
+    assert!(
+        t.detail.contains("3 h ago") && t.detail.contains("/w/team"),
+        "{}",
+        t.detail
+    );
+}
+
+#[test]
 fn hook_log_errors_surface_one_line_and_never_echo_control_chars() {
     let r = healthy();
     let log = r.env.data.join("log");
@@ -409,6 +456,7 @@ fn json_output_is_stable_and_has_no_missing_fields() {
         [
             "binary",
             "hooks",
+            "hook binary",
             "mcp (claude)",
             "mcp (codex)",
             "database",

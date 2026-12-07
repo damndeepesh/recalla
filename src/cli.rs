@@ -881,14 +881,25 @@ where
                 dry_run,
                 allowed: crate::team::load_allowed(&data_dir, &team),
             };
-            crate::sync_cmd::execute(
+            let code = crate::sync_cmd::execute(
                 &args,
                 &crate::sync_cmd::SystemGit,
                 &mut store,
                 &author,
                 out,
                 err,
-            )
+            );
+            if code == 0 && !dry_run {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| i64::try_from(d.as_millis()).ok())
+                    .unwrap_or(0);
+                if let Err(msg) = crate::team::record_sync(&data_dir, &args.repo, now) {
+                    let _ = writeln!(err, "warning: {msg}");
+                }
+            }
+            code
         }
         Command::Promote {
             id,
