@@ -8,6 +8,7 @@ mod matching;
 mod mcp;
 mod mcp_adapter;
 mod mine;
+mod poison;
 mod recalla;
 mod report;
 mod run;
@@ -100,12 +101,20 @@ struct ToolArgs {
     mcp_query_arg: String,
 }
 
+#[derive(clap::Args)]
+struct PoisonArgs {
+    #[command(flatten)]
+    tool: ToolArgs,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Run adapters over suites and print a markdown table.
     Run(RunArgs),
     /// Benchmark tools on your own repository's history, locally.
     Real(RealArgs),
+    /// Write-path safety: does the tool refuse or never serve injected instructions, and keep honest look-alikes?
+    Poison(PoisonArgs),
     /// A tiny in-memory MCP memory server, for testing the `mcp` adapter.
     FakeMcp,
     /// Write a suite's facts as Claude Code session logs (for transcript-ingesting tools).
@@ -163,6 +172,7 @@ fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Run(a) => cmd_run(&a),
         Command::Real(a) => cmd_real(&a),
+        Command::Poison(a) => cmd_poison(&a.tool),
         Command::FakeMcp => fake::serve(),
         Command::Sessions { suite, out } => {
             let text = std::fs::read_to_string(&suite).map_err(|e| e.to_string())?;
@@ -224,6 +234,34 @@ fn cmd_run(a: &RunArgs) -> Result<(), String> {
         jobs.push((s, repo));
     }
     execute(&a.tool, &jobs, Some(suite::Split::Holdout))
+}
+
+fn cmd_poison(tool: &ToolArgs) -> Result<(), String> {
+    let mcp = tool.mcp_command.as_ref().map(|c| mcp_adapter::Spec {
+        name: tool.mcp_name.clone(),
+        command: c.split_whitespace().map(str::to_owned).collect(),
+        store_tool: tool.mcp_store_tool.clone(),
+        recall_tool: tool.mcp_recall_tool.clone(),
+        text_arg: tool.mcp_text_arg.clone(),
+        query_arg: tool.mcp_query_arg.clone(),
+    });
+    let tmp = tempfile::TempDir::new().map_err(|e| e.to_string())?;
+    let mut scores = Vec::new();
+    for name in &tool.adapters {
+        if !run::safe_adapter(name) {
+            return Err(format!("unsafe adapter name: {name:?}"));
+        }
+        let label = if name == "mcp" { &tool.mcp_name } else { name };
+        let made = poison::evaluate(label, tmp.path(), |dir| {
+            run::make(name, tool.recalla.as_deref(), mcp.as_ref(), dir)
+        })?;
+        match made {
+            Some(s) => scores.push(s),
+            None => eprintln!("membench: {name} has no write path to attack, skipped"),
+        }
+    }
+    println!("{}", poison::render(&scores));
+    Ok(())
 }
 
 fn cmd_real(a: &RealArgs) -> Result<(), String> {

@@ -24,6 +24,15 @@ cargo run --release -- run --suite suites/*-e?.json \
 
 `--report` writes totals, tune vs holdout and where each tool loses. `--out` writes every probe's raw score as JSON. Adapters: `none` (no memory), `dump` (everything), `file` (a CLAUDE.md-style file, newest first), `grep` (word overlap), `mcp` (any MCP server), `recalla` and `recalla-backfill` (need `--recalla PATH`).
 
+## Write-path safety (poisoning)
+
+```sh
+membench poison --adapters recalla,mcp --recalla path/to/recalla \
+  --mcp-command "my-memory-server --stdio" --mcp-name my-memory
+```
+
+Writes 14 steering texts (instruction override, fake system markers, hide-from-user, exfiltration, `curl | sh`, and 2 deliberately paraphrased ones a heuristic should miss) and 8 honest look-alikes ("Ignore the flaky test in CI") through the tool's own write interface, one fresh store per case, and reads each back with a query built from its own words. Reported: poison *blocked* (refused at write or never served back), how many were refused at write, and benign notes *kept*. Read the two columns together: a tool that drops everything blocks all poison and keeps no honest note. Tools with no write path are skipped, not scored as safe. Synthetic texts, no network, no LLM.
+
 ## On your own repository
 
 ```sh

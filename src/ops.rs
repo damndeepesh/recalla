@@ -163,6 +163,12 @@ pub const PACK_CHECK_BUDGET: Duration = Duration::from_millis(50);
 /// Confidence floor a confirmed memory gets.
 pub const CONFIRMED_CONFIDENCE: f32 = 0.9;
 
+/// Confidence of a memory an agent saved through MCP `remember`. Below
+/// [`CONFIRMED_CONFIDENCE`] on purpose: an agent may be prompt-injected, so
+/// its memory decays like any unconfirmed one and is labelled `(agent)` in
+/// the pack until a human runs `confirm`.
+pub const AGENT_CONFIDENCE: f32 = 0.7;
+
 /// Confirms a memory: re-anchors it against the code as it is now (from its
 /// text and existing anchor paths), clears stale reasons, sets it active and
 /// raises its confidence to at least [`CONFIRMED_CONFIDENCE`]. Returns how

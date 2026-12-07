@@ -73,6 +73,15 @@ impl Client {
 
     /// Calls a tool and returns its text content joined; errors on `isError`.
     pub fn call(&mut self, tool: &str, args: &Value) -> Result<String, String> {
+        match self.call_raw(tool, args)? {
+            (false, text) => Ok(text),
+            (true, text) => Err(format!("{tool}: {text}")),
+        }
+    }
+
+    /// Like [`Client::call`], but a tool that answers `isError` is a normal
+    /// `(true, text)` reply, so a refusal is told apart from a dead server.
+    pub fn call_raw(&mut self, tool: &str, args: &Value) -> Result<(bool, String), String> {
         let r = self.request("tools/call", &json!({"name": tool, "arguments": args}))?;
         let text = r["content"]
             .as_array()
@@ -83,10 +92,7 @@ impl Client {
                     .join("\n")
             })
             .unwrap_or_default();
-        if r["isError"].as_bool() == Some(true) {
-            return Err(format!("{tool}: {text}"));
-        }
-        Ok(text)
+        Ok((r["isError"].as_bool() == Some(true), text))
     }
 }
 

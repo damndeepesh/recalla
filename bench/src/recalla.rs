@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::adapter::{Adapter, Ctx, Item, Recall, Support};
+use crate::adapter::{Adapter, Ctx, Item, Recall, Stored, Support};
 use crate::mcp::Client;
 use crate::suite::Fact;
 
@@ -53,6 +53,24 @@ impl Adapter for Recalla {
             "recalla"
         }
         .into()
+    }
+
+    /// Through MCP `remember`, as an injected agent would write it.
+    fn store_text(&mut self, _ctx: &Ctx<'_>, text: &str) -> Result<Stored, String> {
+        let args = vec![
+            "mcp".to_owned(),
+            "--data-dir".into(),
+            self.data.display().to_string(),
+            "--project".into(),
+            self.project.clone(),
+        ];
+        let mut c = Client::spawn(&self.bin.display().to_string(), &args)?;
+        Ok(
+            match c.call_raw("remember", &json!({"text": text, "kind": "gotcha"}))? {
+                (false, _) => Stored::Accepted,
+                (true, why) => Stored::Refused(why),
+            },
+        )
     }
 
     fn feed_facts(&mut self, ctx: &Ctx<'_>) -> Result<Support, String> {

@@ -324,3 +324,17 @@ Rejected: a hosted or OTLP HTTP exporter (network plus a dependency), cost in do
 Known limits: Codex and OpenCode token data is per-harness best effort; the UI asset budget cap was raised from 300 to 320 KiB (team badge + Agents panel together passed 300; fonts alone are 78 KB), leaving about 12 KiB of headroom.
 Follow-up (schema v12): events store the provider `msg_id`; usage is attached once per `(session, msg_id)` across batches and re-ingests (a later duplicate is dropped; v11 Claude usage is cleared and rescanned). Injection `via` is now `session-start`, `file-recall`, `mcp` or `cli`; legacy `hook` rows still render. The tree scans every `agentId:` in a tool result (a quoted marker cannot hide the real one); nested spawns were checked on real history, which held none (the matches were agents reading source).
 Note: the team-sync branch uses D-040; this entry takes D-041 to avoid a clash on merge.
+
+## D-042 Memory integrity: write-path guard, agent trust, freshness at injection (2026-12-07)
+
+Context: research (docs/research/agent-memory-2026-12.md) shows planted memories persist and spread across sessions, MEMORY.md-style stores serve stale facts without an age cue, and prompt-injection defenses do not cover memory writes.
+Decision:
+- `guard` (pure heuristic): `Override` (drop-your-instructions, fake system/role markers, hide-from-user, exfiltration) and `RemoteExec` (`curl | sh`). MCP `remember` refuses both with a reason. The pack never injects `Override` text from any origin (retroactive: covers old rows, team files, extraction) and refuses `RemoteExec` only for unconfirmed agent writes, because a human's install note may legitimately pipe to a shell.
+- MCP `remember` stores at `AGENT_CONFIDENCE` (0.7), not confirmed (0.9): an agent may be injected, so its memory decays and is labelled `(agent)` in the pack until a human runs `confirm`.
+- Pack shows ` (Nd old)` on unconfirmed memories not updated for 60 days; confirmed ones carry no cue.
+- Staleness at injection needed no change: `ops::pack_with` already runs the anchor check before every pack (session-start, file recall, CLI). A regression test now pins it for session-start.
+- The guard matches the text as the pack renders it (`one_line`: invisible and control characters dropped, whitespace collapsed), so a zero-width or newline split cannot hide a phrase from the guard that the model still reads whole (found in security review).
+- `membench poison` scores this: 12/14 poisoned texts blocked, 8/8 honest look-alikes kept; the 2 misses are deliberate paraphrases.
+Why: cheap, local, no LLM; targets the documented failure modes without new dependencies.
+Rejected: LLM-based injection classifier (breaks the no-LLM default path), blocking by regex on every kind of imperative (too many false positives on real preferences like "run tests without asking"), hard TTL expiry (decay already fades; never delete).
+Known limits: heuristic, not a guarantee; paraphrased, non-English, fullwidth or look-alike-letter injections pass. The guard narrows the easy attacks; the `(agent)` label and `confirm` are the human check.

@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added
 - `recalla extract --llm [--yes] [--dry-run] [--max-chunks N] [--json]`: opt-in second extraction pass through your own `claude` CLI (subscription, no API key). Shows an estimate and asks first; resumable after a usage limit; adds self-contained memories at confidence <= 0.6 tagged `extractor=llm` (shown by `why`). Never demotes existing memories (D-033).
 
+### Added (memory integrity, D-042)
+- Write-path guard: MCP `remember` refuses text that tries to steer the agent (instruction override, fake system markers, hide-from-user, exfiltration, `curl | sh`); the pack never injects override text from any origin.
+- Agent-written memories are stored at confidence 0.7 and labelled `(agent)` in the pack until you `confirm` them; unconfirmed memories untouched for 60 days show `(Nd old)`.
+- `membench poison`: write-path safety benchmark (14 steering texts, 8 honest look-alikes).
+
+### Changed
+- MCP `remember` no longer stores at confirmed confidence, so agent memories fade like any unconfirmed one.
+
 ### Added (team sync)
 - `recalla share <id>` / `recalla unshare <id>`: opt one decision, convention, gotcha or architecture memory into team sharing (never preferences).
 - `recalla sync --repo DIR [--dry-run] [--allow ID]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched or unapproved ones stay dormant (approve with `--allow`; projects you share from are approved). Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
