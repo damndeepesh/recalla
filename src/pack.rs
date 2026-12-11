@@ -380,17 +380,31 @@ pub fn focus(
 /// dropped, so memory text can't fake structure or emit terminal escapes.
 #[must_use]
 pub fn one_line(text: &str, max: usize) -> String {
-    let clean: String = text
-        .chars()
-        .filter(|c| c.is_whitespace() || !(c.is_control() || is_invisible(*c)))
-        .collect();
-    let flat = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        return flat;
+    // One pass that stops at `max`: packs call this for every candidate, and
+    // a memory can be far longer than the line it gets.
+    let mut out = String::new();
+    let mut count = 0;
+    let mut gap = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            gap = count > 0;
+            continue;
+        }
+        if c.is_control() || is_invisible(c) {
+            continue;
+        }
+        for ch in gap.then_some(' ').into_iter().chain(std::iter::once(c)) {
+            if count == max {
+                out.pop();
+                out.push('…');
+                return out;
+            }
+            out.push(ch);
+            count += 1;
+        }
+        gap = false;
     }
-    let mut cut: String = flat.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
+    out
 }
 
 /// Invisible or blank-rendering format characters that can hide text from a
@@ -651,11 +665,6 @@ pub fn build(
             decisions.push(decision);
             continue;
         };
-        if is_suspicious(m) {
-            decision.dropped = Some(Dropped::Suspicious);
-            decisions.push(decision);
-            continue;
-        }
         if duplicates.contains(&m.uid) {
             decision.dropped = Some(Dropped::NearDuplicate);
             decisions.push(decision);
@@ -686,7 +695,13 @@ pub fn build(
             next.add("## ".len() + TITLES[s].len());
         }
         next.add(line.len());
-        if next.est() <= budget {
+        if next.est() > budget {
+            decision.dropped = Some(Dropped::Budget);
+        } else if is_suspicious(m) {
+            // Checked last on purpose: the guard's regexes then run only on
+            // memories that would otherwise be injected, not every candidate.
+            decision.dropped = Some(Dropped::Suspicious);
+        } else {
             cost = next;
             if command {
                 commands.push(format!("{text} ({}×)", m.seen_count));
@@ -694,8 +709,6 @@ pub fn build(
                 sections[s].push(line);
             }
             included.push((m, text));
-        } else {
-            decision.dropped = Some(Dropped::Budget);
         }
         decisions.push(decision);
     }
@@ -1394,5 +1407,58 @@ mod tests {
             text.contains("over budget") && text.contains("included"),
             "{text}"
         );
+    }
+
+    /// The original three-pass `one_line`, kept as the reference.
+    fn one_line_reference(text: &str, max: usize) -> String {
+        let clean: String = text
+            .chars()
+            .filter(|c| c.is_whitespace() || !(c.is_control() || is_invisible(*c)))
+            .collect();
+        let flat = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        if flat.chars().count() <= max {
+            return flat;
+        }
+        let mut cut: String = flat.chars().take(max.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    }
+
+    #[test]
+    fn one_line_matches_the_reference_on_random_text() {
+        const PIECES: &[&str] = &[
+            "a",
+            "word",
+            " ",
+            "  ",
+            "\n",
+            "\t",
+            "\r\n",
+            "\u{200b}",
+            "\u{1b}[31m",
+            "é",
+            "日本",
+            "\u{feff}",
+            "\u{0}",
+            "…",
+            "x y",
+            "\u{2028}",
+        ];
+        let mut seed: u64 = 0x5EED_0004;
+        let mut next = move |n: usize| {
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            usize::try_from(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) % n as u64).unwrap()
+        };
+        for _ in 0..20_000 {
+            let text: String = (0..next(30)).map(|_| PIECES[next(PIECES.len())]).collect();
+            let max = next(40);
+            assert_eq!(
+                one_line(&text, max),
+                one_line_reference(&text, max),
+                "{text:?} {max}"
+            );
+        }
     }
 }

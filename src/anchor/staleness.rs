@@ -78,16 +78,28 @@ enum Verdict {
 
 /// Per-run cache of read files keyed by path, valid while mtime and size match.
 #[derive(Default)]
-struct Cache(HashMap<PathBuf, (SystemTime, u64, Rc<Parsed>)>);
+struct Cache {
+    files: HashMap<PathBuf, (SystemTime, u64, Rc<Parsed>)>,
+    /// Anchor path to its resolved file. Many anchors share a file, and
+    /// resolving means a `realpath` call each time.
+    paths: HashMap<String, Option<PathBuf>>,
+}
 
 impl Cache {
+    fn resolve(&mut self, root: &Path, path: &str) -> Option<PathBuf> {
+        self.paths
+            .entry(path.to_owned())
+            .or_insert_with(|| contained_path(root, path))
+            .clone()
+    }
+
     fn parsed(&mut self, file: &Path) -> Option<Rc<Parsed>> {
         let meta = fs::metadata(file).ok()?;
         let (mtime, size) = (meta.modified().ok()?, meta.len());
         if usize::try_from(size).ok()? > MAX_SOURCE_BYTES {
             return None;
         }
-        if let Some((t, n, p)) = self.0.get(file)
+        if let Some((t, n, p)) = self.files.get(file)
             && (*t, *n) == (mtime, size)
         {
             return Some(Rc::clone(p));
@@ -100,14 +112,14 @@ impl Cache {
             lines: OnceCell::new(),
             signature: OnceCell::new(),
         });
-        self.0
+        self.files
             .insert(file.to_owned(), (mtime, size, Rc::clone(&parsed)));
         Some(parsed)
     }
 }
 
 fn verdict(root: &Path, a: &Anchor, cache: &mut Cache) -> Verdict {
-    let Some(file) = contained_path(root, &a.path) else {
+    let Some(file) = cache.resolve(root, &a.path) else {
         return Verdict::Stale("file removed".to_owned());
     };
     let Some(symbol) = &a.symbol else {
@@ -141,7 +153,7 @@ fn baseline_lines(
     a: &Anchor,
     cache: &mut Cache,
 ) -> Result<(), StoreError> {
-    let Some(file) = contained_path(root, &a.path) else {
+    let Some(file) = cache.resolve(root, &a.path) else {
         return Ok(());
     };
     if let Some(parsed) = cache.parsed(&file)
