@@ -200,6 +200,7 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
   - Every path must canonicalize under the project root.
 - **Staleness** (`anchor::check`):
   - A symbol changed, a symbol removed, or a file removed sets the memory to `needs_reverify`, with the reason stored on the anchor (schema v5).
+  - A path-only anchor keeps a line signature: the 64 smallest hashes of its file's distinct, non-trivial lines, skipping any line the redactor would touch (schema v14, `anchor::lines`). When fewer than half are still present, the reason is `file mostly rewritten: N% of its lines changed`. Older path-only anchors get a signature on their next check, so detection starts from that point (D-044).
   - Edits to other symbols in the same file, and pure reformatting, change nothing.
   - Path-only anchors go stale only when the file is deleted.
   - It runs:

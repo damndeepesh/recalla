@@ -1201,6 +1201,7 @@ fn startup_prepare_reports_upgrades_once() {
          ALTER TABLE events DROP COLUMN output_tokens;
          ALTER TABLE events DROP COLUMN cache_read_tokens;
          ALTER TABLE events DROP COLUMN cache_creation_tokens;
+         ALTER TABLE anchors DROP COLUMN lines;
          PRAGMA user_version = 7;",
     )
     .unwrap();

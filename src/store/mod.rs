@@ -361,9 +361,17 @@ impl Store {
             for a in anchors {
                 tx.execute(
                     "INSERT OR IGNORE INTO anchors
-                         (memory_id, path, symbol, lang, content_hash, git_commit)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![id, a.path, a.symbol, a.lang, a.content_hash, a.git_commit],
+                         (memory_id, path, symbol, lang, content_hash, git_commit, lines)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        id,
+                        a.path,
+                        a.symbol,
+                        a.lang,
+                        a.content_hash,
+                        a.git_commit,
+                        a.lines
+                    ],
                 )?;
             }
         }
@@ -412,7 +420,7 @@ impl Store {
         memory.anchors = self
             .conn
             .prepare_cached(
-                "SELECT a.path, a.symbol, a.lang, a.content_hash, a.git_commit
+                "SELECT a.path, a.symbol, a.lang, a.content_hash, a.git_commit, a.lines
                  FROM anchors a JOIN memories m ON m.id = a.memory_id
                  WHERE m.uid = ?1 ORDER BY a.id",
             )?
@@ -423,6 +431,7 @@ impl Store {
                     lang: r.get(2)?,
                     content_hash: r.get(3)?,
                     git_commit: r.get(4)?,
+                    lines: r.get(5)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -441,15 +450,17 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = require(&tx, uid)?;
         let added = tx.execute(
-            "INSERT OR IGNORE INTO anchors (memory_id, path, symbol, lang, content_hash, git_commit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT OR IGNORE INTO anchors
+                 (memory_id, path, symbol, lang, content_hash, git_commit, lines)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 id,
                 anchor.path,
                 anchor.symbol,
                 anchor.lang,
                 anchor.content_hash,
-                anchor.git_commit
+                anchor.git_commit,
+                anchor.lines
             ],
         )?;
         if added > 0 {

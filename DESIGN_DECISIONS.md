@@ -347,3 +347,12 @@ Why: built into SQLite, no new dependency, no model, no extra latency.
 Measured (membench holdout, real worktrees): recall 0.93 → 0.93, usefulness 0.55 → 0.54, noise 0.55 → 0.52. The benchmark keeps only probes that already share words with their facts, so it can't show the paraphrase gain and slightly penalizes the broader matches; the unit test pins the gain.
 Rejected: embeddings for now (a dependency and model choice, tracked separately), a synonym list (hand-maintained, English-only).
 Known limits: English stemming only; stems are not meanings (`cache` will not find `memoize`).
+
+## D-044 Line signatures for whole-file anchors (2026-12-12)
+
+Context: a path-only anchor (the memory names a file but no symbol we can parse) could only go stale when the file was deleted. On membench, stale facts were served as current in most probes (staleness 0.17).
+Decision: a path-only anchor stores `lines`: the 64 smallest blake3-derived keys of the file's distinct, whitespace-normalized lines that have at least 4 alphanumeric characters. A check computes the share of those keys still in the file; below 0.5 the anchor is stale with `file mostly rewritten: N% of its lines changed`. Lines the redactor would touch are never sampled, so no secret-bearing line is hashed into the store. The signature is local: not written to the mirror or to team files (both drop it; the next check rebuilds a baseline). Older anchors get a baseline on their next check.
+Why: language-agnostic, deterministic, no git calls, no new dependency. Bottom-k sampling keeps the sample stable under small edits.
+Measured (membench holdout, real worktrees): staleness 0.17 → 0.24, usefulness 0.54 → 0.57, false flags 16 → 19, recall unchanged. Session-start p95 at 100k memories 24.9 → 28.5 ms (files of path-only anchors are now read; tree-sitter parsing was made lazy so they skip it). The 0.5 threshold was set before measuring; membench has no tune split to fit it on.
+Rejected: `git diff` against the anchor's commit (a process per anchor, needs git), storing every line hash (unbounded size), flagging on any change to the file (every edit would flag).
+Known limits: file-level, so a fact about a few lines in a large file is missed when the rest survives; a rewrite that keeps most lines but changes their meaning is missed.

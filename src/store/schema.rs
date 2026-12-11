@@ -294,6 +294,9 @@ const MIGRATIONS: &[&str] = &[
         tokenize='porter unicode61'
     );
     INSERT INTO memories_fts (memories_fts) VALUES ('rebuild');",
+    // v14: line signature of a whole-file anchor, so a rewrite of the file
+    // can flag the memory. NULL until the next check fills it.
+    "ALTER TABLE anchors ADD COLUMN lines TEXT;",
 ];
 
 /// Schema version this build produces.

@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added (staleness)
+- Memories tied to a whole file (no symbol) are flagged `needs_reverify` once most of the file has been rewritten, not only when it is deleted. Works for any language. Schema v14; older anchors start being watched on their next check (D-044).
+
 ### Changed (search)
 - Memory search stems words, so `cached` finds `caching` and `retry` finds `retries`. Schema v13 reindexes existing memories on first open (D-043).
 

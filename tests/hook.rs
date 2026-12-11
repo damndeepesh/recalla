@@ -378,13 +378,7 @@ fn anchored_memory(env: &Env, text: &str, path: &str) -> String {
         .insert(&new, &Provenance::new(Origin::Remember))
         .unwrap();
     let uid = m.uid().to_owned();
-    let anchor = recalla::model::Anchor {
-        path: path.into(),
-        symbol: None,
-        lang: None,
-        content_hash: None,
-        git_commit: None,
-    };
+    let anchor = recalla::model::Anchor::new(path);
     store.add_anchor(&uid, &anchor).unwrap();
     uid
 }

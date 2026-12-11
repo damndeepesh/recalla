@@ -316,6 +316,7 @@ fn team_doc(
                 lang: clean(&a.lang),
                 content_hash: clean(&a.content_hash),
                 git_commit: clean(&a.git_commit),
+                lines: None,
             })
         })
         .collect::<Vec<_>>();
