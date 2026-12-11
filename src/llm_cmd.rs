@@ -42,7 +42,7 @@ pub fn execute(
         Ok(p) => p,
         Err(e) => return fail(err, &format!("error: {e}\n")),
     };
-    let estimate = estimate_text(&plan, args.max_chunks);
+    let estimate = estimate_text(&plan, args.max_chunks, &backend.describe());
     if args.dry_run {
         let text = if args.json {
             format!(
@@ -106,13 +106,11 @@ fn confirmed(tty: bool, stdin: &mut dyn BufRead, err: &mut dyn Write) -> bool {
     stdin.read_line(&mut line).is_ok() && matches!(line.trim(), "y" | "Y" | "yes")
 }
 
-fn estimate_text(plan: &Plan, max: Option<u64>) -> String {
+fn estimate_text(plan: &Plan, max: Option<u64>, source: &str) -> String {
     let calls = max.map_or(plan.chunks, |m| m.min(plan.chunks));
     format!(
         "LLM extraction: {} events in {} chunks ({calls} will run), about {} prompt tokens \
-         (+~{CALL_OVERHEAD_TOKENS} per call).\n\
-         Uses your `claude` CLI and its subscription. Only redacted text is sent; nothing leaves \
-         this machine except through that CLI.\n",
+         (+~{CALL_OVERHEAD_TOKENS} per call).\n{source}\n",
         plan.events,
         plan.chunks,
         plan.approx_tokens * calls / plan.chunks.max(1) + calls * CALL_OVERHEAD_TOKENS,
@@ -136,14 +134,20 @@ fn report_json(r: &LlmReport) -> serde_json::Value {
 fn report_text(r: &LlmReport) -> String {
     let rejected: u64 = r.proposed_rejected.values().sum();
     let mut s = format!(
-        "llm        {} chunks sent ({} failed), {} new memories, {} duplicates, {rejected} rejected\n\
-         cost       ~${:.3} at list price (billed to your subscription's usage, not per call)\n",
+        "llm        {} chunks sent ({} failed), {} new memories, {} duplicates, {rejected} rejected\n",
         r.chunks_sent,
         r.chunks_failed,
         r.memories.new_total(),
         r.memories.duplicate_total(),
-        r.cost_usd,
     );
+    // A local model reports no cost; only the subscription CLI does.
+    if r.cost_usd > 0.0 {
+        let _ = writeln!(
+            s,
+            "cost       ~${:.3} at list price (billed to your subscription's usage, not per call)",
+            r.cost_usd
+        );
+    }
     if let Some(why) = &r.stopped {
         let _ = writeln!(s, "stopped    {why}; rerun to continue");
     }

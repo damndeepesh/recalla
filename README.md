@@ -127,6 +127,7 @@ recalla backfill --dir ~/code/app     # one project (and sub-directories)
 recalla backfill --session 0a1b2c3d   # one session (8+ characters of its id, or a .jsonl path)
 recalla extract [--rebuild]           # re-run extraction over imported history
 recalla extract --llm                 # opt-in model pass through your own claude CLI
+recalla extract --llm --endpoint http://localhost:11434/v1 --model qwen2.5:7b   # or a local model server
 ```
 
 ### Use memory
@@ -220,7 +221,7 @@ It runs only while the command is running and has no remote or team access. Deta
 
 ## Privacy and security
 
-- **Local only.** No network or LLM calls in the default build; your history never leaves your machine. The one exception is the optional `extract --llm` pass, which sends redacted history to your own `claude` CLI, only after showing an estimate and getting your confirmation (D-033).
+- **Local only.** No network or LLM calls in the default build; your history never leaves your machine. The one exception is the optional `extract --llm` pass, which sends redacted history to your own `claude` CLI, or with `--endpoint` to an OpenAI-compatible model server on this machine (loopback only), only after showing an estimate and getting your confirmation (D-033, D-045).
 - **Redact before persist.** Secrets are scrubbed in three layers before any text is stored: known credential formats, values of secret-bearing keys, headers and CLI flags, and an entropy catch-all for unknown formats. The redactor is tested against real-world credential shapes and fuzzed for crashes and idempotence.
 - **Source logs are never modified.**
 

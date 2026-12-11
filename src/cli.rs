@@ -17,7 +17,8 @@ use crate::anchor;
 use crate::diagnose;
 use crate::doctor;
 use crate::extract;
-use crate::extract::llm::backend::ClaudeCli;
+use crate::extract::llm::backend::{Backend, ClaudeCli};
+use crate::extract::llm::local::LocalEndpoint;
 use crate::extract::scope::project_key;
 use crate::harness::{claude, codex, opencode};
 use crate::hook::{self, Ctx};
@@ -149,6 +150,14 @@ enum Command {
         /// With --llm: stop after this many calls.
         #[arg(long, requires = "llm", value_name = "N")]
         max_chunks: Option<u64>,
+        /// With --llm: use an OpenAI-compatible model server on this machine
+        /// instead of the `claude` CLI (Ollama, llama.cpp, LM Studio, vLLM).
+        /// Loopback only, e.g. `http://localhost:11434/v1`.
+        #[arg(long, requires_all = ["llm", "model"], value_name = "URL")]
+        endpoint: Option<String>,
+        /// With --endpoint: the model name the server knows, e.g. qwen2.5:7b.
+        #[arg(long, requires = "endpoint", value_name = "NAME")]
+        model: Option<String>,
         /// Don't update the markdown mirror afterwards.
         #[arg(long)]
         no_mirror: bool,
@@ -589,6 +598,8 @@ where
             yes,
             dry_run,
             max_chunks,
+            endpoint,
+            model,
             no_mirror,
             json,
         } => {
@@ -597,6 +608,13 @@ where
                 Err(msg) => return emit(err, &msg, USAGE),
             };
             if llm {
+                let backend: Box<dyn Backend> = match (endpoint, model) {
+                    (Some(url), Some(model)) => match LocalEndpoint::new(&url, &model) {
+                        Ok(b) => Box::new(b),
+                        Err(msg) => return emit(err, &format!("error: {msg}\n"), USAGE),
+                    },
+                    _ => Box::new(ClaudeCli::new()),
+                };
                 let args = crate::llm_cmd::Args {
                     yes,
                     dry_run,
@@ -609,7 +627,7 @@ where
                         &args,
                         std::io::stdin().is_terminal(),
                         &mut std::io::stdin().lock(),
-                        &ClaudeCli::new(),
+                        backend.as_ref(),
                         out,
                         err,
                     ),

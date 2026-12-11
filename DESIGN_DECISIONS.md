@@ -356,3 +356,14 @@ Why: language-agnostic, deterministic, no git calls, no new dependency. Bottom-k
 Measured (membench holdout, real worktrees): staleness 0.17 → 0.24, usefulness 0.54 → 0.57, false flags 16 → 19, recall unchanged. Session-start p95 at 100k memories 24.9 → 28.5 ms (files of path-only anchors are now read; tree-sitter parsing was made lazy so they skip it). The 0.5 threshold was set before measuring; membench has no tune split to fit it on.
 Rejected: `git diff` against the anchor's commit (a process per anchor, needs git), storing every line hash (unbounded size), flagging on any change to the file (every edit would flag).
 Known limits: file-level, so a fact about a few lines in a large file is missed when the rest survives; a rewrite that keeps most lines but changes their meaning is missed.
+
+## D-045 LLM extraction on a local model server (2026-12-12)
+
+Context: the opt-in LLM pass (D-033) only ran through the `claude` CLI. That leaves out on-prem, air-gapped and non-Claude users, the people a local-first tool is for. The rule extractor alone recovers about 5% of facts on membench.
+Decision: `extract --llm --endpoint URL --model NAME` uses `LocalEndpoint`, a second `Backend` that POSTs to `<URL>/chat/completions` (OpenAI chat API, `response_format: json_schema` with the same schema; fenced JSON is accepted for servers that ignore it).
+- Loopback only: `localhost` (dialed as 127.0.0.1, no DNS) or a loopback IP. Anything else, and `https://`, is refused at parse time.
+- Plain HTTP/1.1 over `std::net`, parsed with `httparse` (already a dependency): Content-Length, chunked or read-to-close, 4 MiB cap, one deadline for the whole call.
+- Connection refused and HTTP 404 (wrong path or model) are fatal for the run; other failures skip the chunk. Same validation, confidence cap (0.6) and `extractor=llm` tag as D-033.
+Why: covers Ollama, llama.cpp, LM Studio and vLLM with one small client, keeps the no-key rule, and adds no dependency.
+Rejected: an HTTP client crate with TLS (a dependency, and remote endpoints are out of scope), any remote endpoint (session text would leave the machine), per-provider native APIs (one OpenAI-compatible surface covers them).
+Known limits: extraction quality with small local models is not yet measured (no local model on the dev machine); the token estimate still assumes the `claude` CLI's per-call overhead.
