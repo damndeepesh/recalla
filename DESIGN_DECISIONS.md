@@ -338,3 +338,12 @@ Decision:
 Why: cheap, local, no LLM; targets the documented failure modes without new dependencies.
 Rejected: LLM-based injection classifier (breaks the no-LLM default path), blocking by regex on every kind of imperative (too many false positives on real preferences like "run tests without asking"), hard TTL expiry (decay already fades; never delete).
 Known limits: heuristic, not a guarantee; paraphrased, non-English, fullwidth or look-alike-letter injections pass. The guard narrows the easy attacks; the `(agent)` label and `confirm` are the human check.
+
+## D-043 Stemmed memory search (2026-12-12)
+
+Context: memory search was FTS5 with the default `unicode61` tokenizer, so `cached` never found `caching` and `retry` never found `retries`. Agents phrase queries in their own words, and the gap widens for natural-language clients.
+Decision: schema v13 rebuilds `memories_fts` with `tokenize='porter unicode61'` and reindexes existing rows in the migration. Queries need no change; FTS5 stems both sides. `events_fts` (session search) keeps exact tokens.
+Why: built into SQLite, no new dependency, no model, no extra latency.
+Measured (membench holdout, real worktrees): recall 0.93 → 0.93, usefulness 0.55 → 0.54, noise 0.55 → 0.52. The benchmark keeps only probes that already share words with their facts, so it can't show the paraphrase gain and slightly penalizes the broader matches; the unit test pins the gain.
+Rejected: embeddings for now (a dependency and model choice, tracked separately), a synonym list (hand-maintained, English-only).
+Known limits: English stemming only; stems are not meanings (`cache` will not find `memoize`).
