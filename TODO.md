@@ -18,7 +18,7 @@
 ## v0.2.0
 
 - [x] `recalla ui`: local dashboard with connector status (branch feature/ui)
-- [ ] PR for feature/ui, then release v0.2.0 (version bump, CHANGELOG, publish, tag) on the user's go
+- [x] PR for feature/ui, then release v0.2.0
 
 ## v0.4.0 (plan: .agent/plans/v0.4.0.md)
 
@@ -43,3 +43,12 @@
 - [x] feature/question-decisions: AskUserQuestion answers as decisions (D-038)
 - [ ] harnesses next: Copilot CLI, Gemini CLI / agy, Cursor transcripts (plan: .agent/plans/harnesses.md)
 - [x] chore/release-0.3.2: version, changelog, web version (not published; owner go needed)
+
+## Quality (2026-12)
+
+- [x] fix/fts-stemming: porter stemming for memory search (D-043)
+- [x] feature/anchor-churn: line signatures flag rewritten files (D-044)
+- [ ] session-start latency regression since 2026-11-22 (12 ms to 25 ms p95 at 100k memories)
+- [ ] hybrid retrieval with optional local embeddings
+- [ ] provider-agnostic LLM extractor (OpenAI-compatible local endpoint)
+- [ ] v0.4.0 release (owner go)
