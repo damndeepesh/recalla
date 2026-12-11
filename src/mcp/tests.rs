@@ -500,3 +500,55 @@ fn remember_anchors_memories_to_the_code_they_name() {
     );
     assert!(!err);
 }
+
+#[test]
+fn random_messages_get_a_json_reply_and_never_an_internal_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&dir);
+    let mut seed: u64 = 0x5EED_0003;
+    let mut next = move || {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        seed.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+    let shapes = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "recall", "arguments": {"query": "x"}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "remember", "arguments": {"text": "use tabs", "kind": "preference"}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "why", "arguments": {"id": "abc"}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": {}}),
+    ];
+    let junk = [
+        json!(null),
+        json!(-1),
+        json!(1e308),
+        json!("\u{0}"),
+        json!([]),
+        json!({}),
+        json!("x".repeat(5000)),
+        json!(true),
+        json!([[[[]]]]),
+    ];
+    let mut lines = Vec::new();
+    for _ in 0..600 {
+        let mut msg = shapes[usize::try_from(next() % 5).unwrap()].clone();
+        let pick = |n: u64, len: usize| usize::try_from(n % len as u64).unwrap();
+        match next() % 4 {
+            0 => msg["params"]["arguments"] = junk[pick(next(), junk.len())].clone(),
+            1 => msg["params"] = junk[pick(next(), junk.len())].clone(),
+            2 => msg["id"] = junk[pick(next(), junk.len())].clone(),
+            _ => msg["method"] = junk[pick(next(), junk.len())].clone(),
+        }
+        let mut line = msg.to_string();
+        if next() % 5 == 0 {
+            let cut = pick(next(), line.len());
+            line.truncate(line.floor_char_boundary(cut));
+        }
+        lines.push(line);
+    }
+    for out in session(&ctx, &lines) {
+        let v: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        assert_ne!(v["error"]["code"], json!(INTERNAL_ERROR), "{out}");
+    }
+}
