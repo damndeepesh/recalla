@@ -367,3 +367,10 @@ Decision: `extract --llm --endpoint URL --model NAME` uses `LocalEndpoint`, a se
 Why: covers Ollama, llama.cpp, LM Studio and vLLM with one small client, keeps the no-key rule, and adds no dependency.
 Rejected: an HTTP client crate with TLS (a dependency, and remote endpoints are out of scope), any remote endpoint (session text would leave the machine), per-provider native APIs (one OpenAI-compatible surface covers them).
 Known limits: extraction quality with small local models is not yet measured (no local model on the dev machine); the token estimate still assumes the `claude` CLI's per-call overhead.
+
+## D-046 The CLI runs on a thread with its own stack (2026-12-12)
+
+Context: Windows CI failed on `dev` from 2026-12-05 on (six tests: the session-start hook and every `backfill --pick` case), all with `thread 'main' has overflowed its stack`. Windows gives the main thread 1 MB. `cli::run` is one function matching over every subcommand, and in a debug build its frame holds the locals of every arm, which now passes 1 MB. Even `recalla --version` overflowed at `ulimit -s 1024` on macOS.
+Decision: `main` runs `cli::run` on a thread with an 8 MB stack and returns its exit code. A panic is re-raised, and a failed thread start is reported with exit 1. `tests/stack.rs` runs the binary under `ulimit -s 1024` on Unix, so macOS and Linux CI catch a regression before Windows does.
+Why: same behaviour on every platform and build profile, one place, no linker flags per target.
+Rejected: `/STACK` linker flags (Windows MSVC only, easy to lose), splitting `cli::run` into per-command functions first (right in the long run, but a large refactor; the thread is needed regardless, since frame sizes keep growing with commands).
