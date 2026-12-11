@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Memories tied to a whole file (no symbol) are flagged `needs_reverify` once most of the file has been rewritten, not only when it is deleted. Works for any language. Schema v14; older anchors start being watched on their next check (D-044).
 
 ### Fixed (Windows)
+- Team sync on Windows: git's CRLF conversion broke team files. `sync` now writes `recalla/.gitattributes` (`* -text`) and import accepts files that were already converted (D-047).
 - Debug builds of the CLI overflowed the 1 MB main-thread stack on Windows (the session-start hook and `backfill --pick` crashed). The CLI now runs on a thread with an 8 MB stack on every platform (D-046).
 
 ### Fixed (performance)

@@ -374,3 +374,10 @@ Context: Windows CI failed on `dev` from 2026-12-05 on (six tests: the session-s
 Decision: `main` runs `cli::run` on a thread with an 8 MB stack and returns its exit code. A panic is re-raised, and a failed thread start is reported with exit 1. `tests/stack.rs` runs the binary under `ulimit -s 1024` on Unix, so macOS and Linux CI catch a regression before Windows does.
 Why: same behaviour on every platform and build profile, one place, no linker flags per target.
 Rejected: `/STACK` linker flags (Windows MSVC only, easy to lose), splitting `cli::run` into per-command functions first (right in the long run, but a large refactor; the thread is needed regardless, since frame sizes keep growing with commands).
+
+## D-047 Team files keep their line endings (2026-12-12)
+
+Context: with the stack overflow fixed (D-046), Windows CI showed two team-sync failures. Git for Windows defaults to `core.autocrlf=true`, which rewrites team files to CRLF on checkout. The strict mirror parser then rejects them, so a teammate imports nothing, and a rebase sees edits that never happened. Reproduced on macOS with `core.autocrlf=true` set through the git environment.
+Decision: `export` keeps `<repo>/recalla/.gitattributes` at `* -text`, so git stores and checks out team files byte for byte. It is scoped to the team directory and never written through a symlink. Import (and the authorship check for retraction) retries a file that fails to parse with CRLF turned back into LF, covering repos synced before this change. The sync commit message counts only `.md` files as memories.
+Why: the format stays exact (memory text may legitimately contain CRLF), the fix travels with the repository to every clone, and the user's own git settings are untouched.
+Rejected: normalizing CRLF in the parser for every input (changes memory text that contains CRLF), asking users to set `core.autocrlf=false` (easy to miss, per machine).

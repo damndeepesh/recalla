@@ -392,7 +392,10 @@ pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, 
             d.clone()
         } else {
             let d = match team_dir(repo, &mirror::project_slug(&pid), true)? {
-                TeamDir::Ready(d) => Ok(d),
+                TeamDir::Ready(d) => {
+                    keep_line_endings(repo)?;
+                    Ok(d)
+                }
                 TeamDir::Refused(why) => Err(why),
                 TeamDir::Missing => Err("team directory could not be created"),
             };
@@ -429,6 +432,36 @@ pub fn export(store: &Store, repo: &Path, author: &str) -> Result<ExportReport, 
     Ok(report)
 }
 
+/// Contents of `<repo>/recalla/.gitattributes`: git must not rewrite line
+/// endings in team files (Windows `core.autocrlf` turns LF into CRLF on
+/// checkout, which no longer parses and breaks the rebase). Scoped to the
+/// team directory so the repository's own settings stay untouched.
+const ATTRIBUTES: &str = "* -text\n";
+
+fn keep_line_endings(repo: &Path) -> Result<(), TeamError> {
+    let path = repo.join(TEAM_DIR).join(".gitattributes");
+    match fs::symlink_metadata(&path) {
+        Ok(m) if !m.file_type().is_file() => return Ok(()),
+        Ok(_) if fs::read_to_string(&path).is_ok_and(|t| t == ATTRIBUTES) => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_err(&path)(e)),
+    }
+    mirror::replace_file(&path, ATTRIBUTES.as_bytes(), true).map_err(io_err(&path))
+}
+
+/// Parses a team file, accepting one whose line endings a checkout turned
+/// into CRLF (a repo synced before [`ATTRIBUTES`] existed).
+fn parse_team_file(text: &str) -> Result<FullMemory, format::FormatError> {
+    format::parse(text).or_else(|e| {
+        if text.contains("\r\n") {
+            format::parse(&text.replace("\r\n", "\n")).map_err(|_| e)
+        } else {
+            Err(e)
+        }
+    })
+}
+
 /// Whether the team file at `path` was written by `author`. A teammate's file
 /// is never ours to retract, even when we hold a memory with identical text
 /// (common for procedures such as `make check`).
@@ -436,7 +469,7 @@ fn written_by(path: &Path, author: &str) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    let Ok(doc) = format::parse(&text) else {
+    let Ok(doc) = parse_team_file(&text) else {
         return false;
     };
     let mine = redact(author).text;
@@ -724,7 +757,7 @@ pub fn import(
             .and_then(|n| n.to_str());
         let parsed = fs::read_to_string(&path)
             .map_err(|e| format!("unreadable: {:?}", e.kind()))
-            .and_then(|t| format::parse(&t).map_err(|e| one_line(&e.to_string(), MSG_MAX)));
+            .and_then(|t| parse_team_file(&t).map_err(|e| one_line(&e.to_string(), MSG_MAX)));
         let doc = match parsed {
             Ok(d) => d,
             Err(msg) => {
@@ -1338,6 +1371,33 @@ mod tests {
             vec![path.clone()]
         );
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn export_tells_git_to_keep_line_endings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = repo_with_origin(tmp.path(), "a", "git@github.com:org/app.git");
+        let mut alice = Store::open_in_memory().unwrap();
+        share(&mut alice, &a, Kind::Decision, "Prefer small PRs");
+        let shared = tmp.path().join("shared");
+        export(&alice, &shared, "A").unwrap();
+        let attrs = shared.join(TEAM_DIR).join(".gitattributes");
+        assert_eq!(std::fs::read_to_string(&attrs).unwrap(), ATTRIBUTES);
+        // Not a memory file: a second export changes nothing.
+        let rep = export(&alice, &shared, "A").unwrap();
+        assert!(rep.written.is_empty() && rep.skipped.is_empty(), "{rep:?}");
+    }
+
+    #[test]
+    fn a_team_file_with_crlf_line_endings_still_imports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let body = crafted("github.com/org/app").replace('\n', "\r\n");
+        let shared = tmp.path().join("shared");
+        place(&shared, &mirror::project_slug("github.com/org/app"), &body);
+        let mut bob = Store::open_in_memory().unwrap();
+        let r = import(&mut bob, &shared, &approved()).unwrap();
+        assert!(r.skipped.is_empty(), "{r:?}");
+        assert_eq!(r.dormant, 1, "{r:?}");
     }
 
     #[cfg(unix)]

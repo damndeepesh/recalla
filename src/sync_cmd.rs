@@ -163,6 +163,29 @@ fn pull(git: &dyn Git, repo: &Path, err: &mut dyn Write) -> Result<bool, String>
     Ok(true)
 }
 
+/// `sync: N memories` for the staged paths, or `None` when nothing is staged.
+/// Only `.md` files are memories; anything else is the team directory's own
+/// settings (`.gitattributes`, D-047).
+fn commit_message(staged: &str) -> Option<String> {
+    let files: Vec<&str> = staged.lines().filter(|l| !l.is_empty()).collect();
+    if files.is_empty() {
+        return None;
+    }
+    let n = files
+        .iter()
+        .filter(|f| {
+            std::path::Path::new(f)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        })
+        .count();
+    Some(if n == files.len() {
+        format!("sync: {n} memories")
+    } else {
+        format!("sync: {n} memories, team settings")
+    })
+}
+
 fn run(
     args: &Args,
     git: &dyn Git,
@@ -249,9 +272,7 @@ fn run(
     // Everything outside the team directory was verified clean above.
     g_ok(git, repo, &["add", "-A"])?;
     let staged = g_ok(git, repo, &["diff", "--cached", "--name-only"])?.stdout;
-    let n = staged.lines().filter(|l| !l.is_empty()).count();
-    if n > 0 {
-        let msg = format!("sync: {n} memories");
+    if let Some(msg) = commit_message(&staged) {
         g_ok(git, repo, &["commit", "-q", "-m", &msg])?;
         let _ = writeln!(out, "committed: {msg}");
     }
