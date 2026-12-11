@@ -48,7 +48,8 @@
 
 - [x] fix/fts-stemming: porter stemming for memory search (D-043)
 - [x] feature/anchor-churn: line signatures flag rewritten files (D-044)
-- [ ] session-start latency regression since 2026-11-22 (12 ms to 25 ms p95 at 100k memories)
+- [x] session-start latency regression: 24.9 ms to 17.4 ms p95 (bisected; guard, one_line, path memo)
 - [ ] hybrid retrieval with optional local embeddings
-- [ ] provider-agnostic LLM extractor (OpenAI-compatible local endpoint)
+- [x] provider-agnostic LLM extractor (OpenAI-compatible local endpoint, D-045)
+- [x] Windows CI: main-thread stack overflow (D-046)
 - [ ] v0.4.0 release (owner go)
