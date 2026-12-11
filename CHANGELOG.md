@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added (staleness)
 - Memories tied to a whole file (no symbol) are flagged `needs_reverify` once most of the file has been rewritten, not only when it is deleted. Works for any language. Schema v14; older anchors start being watched on their next check (D-044).
 
+### Fixed (Windows)
+- Debug builds of the CLI overflowed the 1 MB main-thread stack on Windows (the session-start hook and `backfill --pick` crashed). The CLI now runs on a thread with an 8 MB stack on every platform (D-046).
+
 ### Fixed (performance)
 - Session-start and MCP recall p95 at 100k memories: 24.9 ms to 17.4 ms. The injection guard now runs only on memories that fit the budget, line rendering is one pass, and staleness checks resolve each file once.
 
