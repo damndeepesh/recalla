@@ -206,7 +206,8 @@ fn conflict_aborts_lists_files_and_exits_nonzero() {
     let (code, out, err) = sync(&mut a, false);
     assert_eq!(code, 1, "{out}{err}");
     assert!(
-        err.contains("rebase aborted") && err.contains(rel.to_str().unwrap()),
+        // git prints paths with `/` on every platform.
+        err.contains("rebase aborted") && err.contains(&rel.to_str().unwrap().replace('\\', "/")),
         "{err}"
     );
     let gitdir = a.team.join(".git");
