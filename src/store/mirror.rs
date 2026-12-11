@@ -395,6 +395,7 @@ fn load_full(db: &Connection, cond: &str) -> Result<Vec<FullMemory>, StoreError>
             lang: r.get(3)?,
             content_hash: r.get(4)?,
             git_commit: r.get(5)?,
+            lines: None,
         };
         Ok((r.get::<_, i64>(0)?, a, r.get::<_, Option<String>>(6)?))
     })? {

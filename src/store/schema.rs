@@ -286,6 +286,17 @@ const MIGRATIONS: &[&str] = &[
         cache_read_tokens = NULL, cache_creation_tokens = NULL
         WHERE harness = 'claude-code';
     UPDATE sources SET identity = '' WHERE harness = 'claude-code';",
+    // v13: stem memory text (porter) so `cached` finds `caching`. The
+    // triggers write by table name, so they keep working on the new table.
+    "DROP TABLE memories_fts;
+    CREATE VIRTUAL TABLE memories_fts USING fts5(
+        text, content='memories', content_rowid='id',
+        tokenize='porter unicode61'
+    );
+    INSERT INTO memories_fts (memories_fts) VALUES ('rebuild');",
+    // v14: line signature of a whole-file anchor, so a rewrite of the file
+    // can flag the memory. NULL until the next check fills it.
+    "ALTER TABLE anchors ADD COLUMN lines TEXT;",
 ];
 
 /// Schema version this build produces.
@@ -364,6 +375,35 @@ mod tests {
             .query_row("SELECT count(*) FROM memories_fts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn v13_reindexes_existing_memories_with_stemming() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 12).unwrap();
+        conn.execute_batch(
+            "INSERT INTO memories (uid, kind, text, scope_key, confidence, importance,
+                 created_at, updated_at, valid_from)
+             VALUES ('u1', 'gotcha', 'caching breaks retries', 'global', 0.5, 1, 1, 1, 1);",
+        )
+        .unwrap();
+        let count = |conn: &Connection, q: &str| -> i64 {
+            conn.query_row(
+                "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH ?1",
+                [q],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count(&conn, "cached"), 0);
+
+        migrate_to(&mut conn, 13).unwrap();
+        assert_eq!(count(&conn, "cached"), 1);
+        // Later writes still reach the index through the old triggers.
+        conn.execute("UPDATE memories SET text = 'pooled sockets leak'", [])
+            .unwrap();
+        assert_eq!(count(&conn, "cached"), 0);
+        assert_eq!(count(&conn, "pooling"), 1);
     }
 
     #[test]

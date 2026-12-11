@@ -200,6 +200,23 @@ mod tests {
     }
 
     #[test]
+    fn word_forms_match_each_other() {
+        let mut s = Store::open_in_memory().unwrap();
+        add(
+            &mut s,
+            Kind::Gotcha,
+            Scope::Global,
+            "caching the responses breaks retries",
+        );
+        let hits = s
+            .search_any("cached response retry", &Filter::default(), 10)
+            .unwrap();
+        assert_eq!(texts(&hits), vec!["caching the responses breaks retries"]);
+        // The strict search stems too.
+        assert_eq!(all(&s, "breaking cache").len(), 1);
+    }
+
+    #[test]
     fn any_query_ors_distinct_words_and_ranks_by_overlap() {
         assert_eq!(
             fts_query_any("Fix the Glob, glob ** a"),

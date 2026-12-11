@@ -200,6 +200,7 @@ Eval (`tests/extract_eval_llm.rs`, 52 labels, Haiku): rules alone find 52/52, so
   - Every path must canonicalize under the project root.
 - **Staleness** (`anchor::check`):
   - A symbol changed, a symbol removed, or a file removed sets the memory to `needs_reverify`, with the reason stored on the anchor (schema v5).
+  - A path-only anchor keeps a line signature: the 64 smallest hashes of its file's distinct, non-trivial lines, skipping any line the redactor would touch (schema v14, `anchor::lines`). When fewer than half are still present, the reason is `file mostly rewritten: N% of its lines changed`. Older path-only anchors get a signature on their next check, so detection starts from that point (D-044).
   - Edits to other symbols in the same file, and pure reformatting, change nothing.
   - Path-only anchors go stale only when the file is deleted.
   - It runs:
@@ -281,14 +282,15 @@ Use WAL.
 |---|---|---|---|
 | `backfill_300mb` | 319.5 MB, 601 files (~80% Claude / ~20% Codex), 158k events, archive on | ingest 14.5 s + extract 7.0 s = 21.5 s (14.9 MB/s), 9.7k memories, 2.4k redactions | <300 s |
 | no-op rerun | same corpus | 0.03 s | <5 s |
-| `hook_session_start_p95`, in-process | 100k memories, 50 projects, ~3k visible, ~200 anchors | p50 11.4 ms, p95 11.7 ms, p99 12.0 ms | p95 <100 ms |
+| `hook_session_start_p95`, in-process | 100k memories, 50 projects, ~3k visible, ~200 anchors | p50 17.1 ms, p95 17.4 ms, p99 17.5 ms | p95 <100 ms |
 | `hook_pre_tool_use_p95`, in-process | same, 400 calls over 40 anchored files, new session each | p50 1.2 ms, p95 1.4 ms, p99 1.6 ms | p95 <100 ms |
-| session-start, spawned binary | same | p50 15.6 ms, p95 18.0 ms, p99 21.0 ms (first exec ~210 ms, one-off OS cost) | |
-| `mcp_recall_p95`, no query | same | p50 11.3 ms, p95 11.7 ms | |
-| `mcp_recall_p95`, FTS query | same | p50 32.8 ms, p95 40.2 ms | |
+| session-start, spawned binary | same | p50 23.4 ms, p95 24.8 ms, p99 28.3 ms (first exec ~210 ms, one-off OS cost) | |
+| `mcp_recall_p95`, no query | same | p50 17.0 ms, p95 17.4 ms | |
+| `mcp_recall_p95`, FTS query | same | p50 50.2 ms, p95 50.7 ms | |
 | `dashboard_queries_p95` | same + 700 sessions, 20k events, 2k injections | `ui_memories` first page p95 0.7 ms, filtered 2.4 ms, FTS 16 ms; `ui_sessions` 12 ms; `ui_overview` 48 ms; `ui_injections` <1 ms | p95 <100 ms |
 
 - Fix from the first run: `memories_for_project` and `anchors_for_project` scanned the whole `memories` table. Migration v6 adds `memories(scope_project, status)`. Session-start p95 28.7 ms to 11.7 ms.
+- 2026-12-12: session-start p95 had drifted from 11.7 ms to 24.9 ms on `dev`, in steps: about 4 ms by 2026-11-24, team-sync labels (+2.8 ms) and the memory guard (+5 ms, D-042). Found by bisecting `make perf`; the runs must be on an idle machine, since a parallel build skews them. Fixes: the guard runs only on memories that fit the budget, `one_line` is one pass that stops at its limit, and a staleness check resolves each anchor path once per run. Together with whole-file staleness (D-044, which reads anchored files) the result is 17.4 ms. The team-provenance lookup still probes per memory, and the gap back to 11.7 ms is SQLite page reads plus line rendering for every candidate.
 - Peak RSS is reported on Linux only (`/proc/self/status`); no new dependency for macOS.
 - Corpus: user directives, assistant prose with decision/gotcha phrases, build/test Bash calls (15% failing, 5% with 5-50 KB logs), Read/Edit calls, base64 blobs, multibyte text, runtime-built fake secrets.
 

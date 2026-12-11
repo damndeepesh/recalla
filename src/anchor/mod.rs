@@ -2,6 +2,7 @@
 //! later edits to that code can flag the memory as stale.
 
 pub mod lang;
+pub mod lines;
 mod staleness;
 
 pub use staleness::{CheckReport, check};
@@ -197,6 +198,7 @@ pub fn resolve_with(
             lang: lang.map(|l| l.name().to_owned()),
             content_hash: Some(hash),
             git_commit: commit.clone(),
+            lines: None,
         };
         match matched {
             Some(defs) if !defs.is_empty() => {
@@ -208,7 +210,10 @@ pub fn resolve_with(
                     }
                 }
             }
-            _ if path_fallback => anchors.push(make(None, normalized_hash(&src))),
+            _ if path_fallback => anchors.push(Anchor {
+                lines: lines::signature(&src),
+                ..make(None, normalized_hash(&src))
+            }),
             _ => {}
         }
     }
