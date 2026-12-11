@@ -294,7 +294,7 @@ mod command {
         let (code, _, err) = go(&env, &Args::default(), true, "n\n", &fake);
         assert_eq!(code, 0);
         assert!(
-            err.contains("cancelled") && err.contains("subscription"),
+            err.contains("cancelled") && err.contains("Only redacted text is sent"),
             "{err}"
         );
         assert_eq!(fake.calls(), 0);
@@ -387,4 +387,95 @@ fn a_contradicting_proposal_flags_itself_and_never_demotes_an_existing_memory() 
         Some(Status::NeedsReverify),
         "newcomer flagged"
     );
+}
+
+/// One-shot HTTP server that answers like an OpenAI-compatible model server
+/// and returns the request it got.
+fn fake_model_server(content: &Value) -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let body = json!({"choices": [{"message": {"content": content.to_string()}}]}).to_string();
+    let handle = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let (mut head, mut len) = (String::new(), 0);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap();
+            }
+            head.push_str(&line);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut req = vec![0; len];
+        reader.read_exact(&mut req).unwrap();
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        reader.get_mut().write_all(reply.as_bytes()).unwrap();
+        head + &String::from_utf8(req).unwrap()
+    });
+    (url, handle)
+}
+
+#[test]
+fn cli_runs_the_pass_on_a_local_model_server() {
+    let env = Env::new();
+    env.write_session(&session("a", "Let's settle the storage layer."));
+    env.ingest();
+    let (url, server) = fake_model_server(&json!({"memories": [
+        {"kind": "decision", "text": "LLM-local Keep the index in SQLite so nothing runs as a daemon.",
+         "event": 0},
+    ]}));
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_recalla"))
+        .args([
+            "extract",
+            "--llm",
+            "--yes",
+            "--no-mirror",
+            "--endpoint",
+            &url,
+        ])
+        .args(["--model", "qwen2.5:7b", "--data-dir"])
+        .arg(&env.data)
+        .output()
+        .unwrap();
+    let request = server.join().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("on this machine"), "{stderr}");
+    assert!(!stderr.contains("subscription"), "{stderr}");
+    assert!(request.contains("\"model\":\"qwen2.5:7b\""));
+    let stored = llm_memories(&env);
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].confidence <= 0.6);
+}
+
+#[test]
+fn cli_refuses_a_remote_endpoint_before_reading_anything() {
+    let env = Env::new();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_recalla"))
+        .args([
+            "extract",
+            "--llm",
+            "--yes",
+            "--endpoint",
+            "http://10.1.2.3:11434/v1",
+        ])
+        .args(["--model", "m", "--data-dir"])
+        .arg(&env.data)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not a loopback address"));
+    let missing_model = std::process::Command::new(env!("CARGO_BIN_EXE_recalla"))
+        .args(["extract", "--llm", "--endpoint", "http://localhost:1/v1"])
+        .output()
+        .unwrap();
+    assert!(!missing_model.status.success());
 }

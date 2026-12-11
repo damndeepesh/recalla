@@ -6,6 +6,7 @@
 //! [`Candidate`](super::Candidate)s that cite a real event of the chunk.
 
 pub mod backend;
+pub mod local;
 pub mod prompt;
 pub mod run;
 pub mod validate;

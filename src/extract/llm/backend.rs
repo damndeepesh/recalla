@@ -42,11 +42,11 @@ pub enum BackendError {
 impl fmt::Display for BackendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unavailable(m) => write!(f, "claude CLI unavailable: {m}"),
+            Self::Unavailable(m) => write!(f, "model unavailable: {m}"),
             Self::UsageLimit(m) => write!(f, "usage limit reached: {m}"),
-            Self::Timeout => write!(f, "claude CLI timed out"),
-            Self::Failed(m) => write!(f, "claude CLI failed: {m}"),
-            Self::BadOutput(m) => write!(f, "unexpected claude CLI output: {m}"),
+            Self::Timeout => write!(f, "model call timed out"),
+            Self::Failed(m) => write!(f, "model call failed: {m}"),
+            Self::BadOutput(m) => write!(f, "unexpected model output: {m}"),
         }
     }
 }
@@ -68,6 +68,11 @@ pub trait Backend {
     /// # Errors
     /// See [`BackendError`].
     fn complete(&self, prompt: &str) -> Result<Completion, BackendError>;
+
+    /// One line for the consent prompt: which model, and where text goes.
+    fn describe(&self) -> String {
+        "Only redacted text is sent.".to_owned()
+    }
 }
 
 /// Variables that make `claude` bill an API account or use another provider.
@@ -137,6 +142,12 @@ impl Default for ClaudeCli {
 }
 
 impl Backend for ClaudeCli {
+    fn describe(&self) -> String {
+        "Uses your `claude` CLI and its subscription. Only redacted text is sent; nothing leaves \
+         this machine except through that CLI."
+            .to_owned()
+    }
+
     fn complete(&self, prompt: &str) -> Result<Completion, BackendError> {
         let mut child = self
             .command()
@@ -254,6 +265,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_cli_consent_line_names_the_subscription() {
+        let line = ClaudeCli::new().describe();
+        assert!(line.contains("`claude` CLI") && line.contains("subscription"));
+    }
 
     #[test]
     fn reads_structured_output_and_cost() {
