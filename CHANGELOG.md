@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added (staleness)
 - Memories tied to a whole file (no symbol) are flagged `needs_reverify` once most of the file has been rewritten, not only when it is deleted. Works for any language. Schema v14; older anchors start being watched on their next check (D-044).
 
@@ -164,7 +166,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `redact_path` for cwd/branch (no entropy layer) so project keys survive random path components
 - Claude Code hooks: `recalla hook session-start|capture`, `recalla hooks install|uninstall|status` (never block; settings backed up, atomic, order-preserving)
 
-[Unreleased]: https://github.com/damndeepesh/recalla/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/damndeepesh/recalla/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/damndeepesh/recalla/compare/v0.3.2...v0.4.0
 [0.3.0]: https://github.com/damndeepesh/recalla/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/damndeepesh/recalla/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/damndeepesh/recalla/compare/v0.1.0...v0.2.0

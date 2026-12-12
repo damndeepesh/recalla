@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-version="0.3.2">
+<html lang="en" data-version="0.4.0">
 <head>
   <meta charset="utf-8" />
   <base href="/recalla/" />
@@ -7,7 +7,7 @@
   <title>Recalla — Releases</title>
   <meta
     name="description"
-    content="Every shipped Recalla release on main, from v0.1.0 to v0.3.2."
+    content="Every shipped Recalla release on main, from v0.1.0 to v0.4.0."
   />
   <meta
     http-equiv="Content-Security-Policy"
@@ -56,13 +56,13 @@
     <section class="sec hero" aria-labelledby="h-rel">
       <div class="wrap">
         <p class="hero-meta hero-in d-0">
-          <a href="index.html">Back to overview</a>, latest v<span data-ver>0.3.2</span>
+          <a href="index.html">Back to overview</a>, latest v<span data-ver>0.4.0</span>
         </p>
 
         <div class="sec-head-split hero-in d-1">
           <div>
             <h1 id="h-rel" class="rel-title">What’s new in Recalla.</h1>
-            <p class="hero-sub">Every shipped version on main, from initial release to v0.3.2.</p>
+            <p class="hero-sub">Every shipped version on main, from initial release to v0.4.0.</p>
           </div>
           <a class="rel-all" href="https://github.com/damndeepesh/recalla/blob/main/CHANGELOG.md">Full changelog on GitHub</a>
         </div>
@@ -70,7 +70,22 @@
         <ol class="vmap hero-in d-2" data-stagger>
           <li class="vmap-row is-latest" data-reveal-item>
             <div class="vmap-ver">
-              <span class="vmap-tag">v0.3.2 <em class="vmap-badge">Latest</em></span>
+              <span class="vmap-tag">v0.4.0 <em class="vmap-badge">Latest</em></span>
+              <time datetime="2026-12-12">2026-12-12</time>
+            </div>
+            <div class="vmap-body">
+              <h3>Team sync, agent traces, and safer memory</h3>
+              <ul>
+                <li><code>recalla share</code> and <code>recalla sync</code> exchange memories with your team through a plain git repo.</li>
+                <li><code>recalla trace</code> and <code>recalla diagnose</code> show each agent's tool calls, tokens, injected memories and repeated failures.</li>
+                <li>Agent-written memories are checked for steering text before they are stored; stemmed search; whole-file staleness; local model servers for <code>extract --llm</code>; Windows fixes.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.3.2</span>
               <time datetime="2026-11-25">2026-11-25</time>
             </div>
             <div class="vmap-body">
@@ -198,7 +213,7 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <p class="modal-ver">v<span data-ver>0.3.2</span> · Apache-2.0 · macOS, Linux &amp; WSL</p>
+          <p class="modal-ver">v<span data-ver>0.4.0</span> · Apache-2.0 · macOS, Linux &amp; WSL</p>
           <h2 id="modal-title">Install &amp; set up Recalla</h2>
         </div>
         <button class="modal-close" id="modal-close" type="button" aria-label="Close install pop-up">
@@ -233,7 +248,7 @@
           <div class="panel" role="tabpanel" id="mp-bin" aria-labelledby="mt-bin" hidden>
             <div class="cmd">
               <span class="p" aria-hidden="true">$</span>
-              <code data-copy>tar -xzf recalla-v0.3.2-&lt;target&gt;.tar.gz</code>
+              <code data-copy>tar -xzf recalla-v0.4.0-&lt;target&gt;.tar.gz</code>
               <button class="copy" type="button"><span class="copy-lbl">Copy</span></button>
             </div>
           </div>

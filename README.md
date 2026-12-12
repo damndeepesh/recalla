@@ -17,7 +17,7 @@ It turns the session history you already have into compact, source-linked memori
 </div>
 
 > [!WARNING]
-> **Alpha (v0.3.2).** Works end to end with Claude Code: import your history, install the hooks, and every new session starts with relevant memory. Codex and opencode history are imported and served over MCP. Extraction is rule-based: precise, not exhaustive, and still being tuned on real histories. If it misses or invents something on your logs, please [open an issue](https://github.com/damndeepesh/recalla/issues).
+> **Alpha (v0.4.0).** Works end to end with Claude Code: import your history, install the hooks, and every new session starts with relevant memory. Codex and opencode history are imported and served over MCP. Extraction is rule-based: precise, not exhaustive, and still being tuned on real histories. If it misses or invents something on your logs, please [open an issue](https://github.com/damndeepesh/recalla/issues).
 
 ## Why Recalla
 
