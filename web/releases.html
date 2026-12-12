@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en" data-version="0.4.0">
+<head>
+  <meta charset="utf-8" />
+  <base href="/recalla/" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recalla — Releases</title>
+  <meta
+    name="description"
+    content="Every shipped Recalla release on main, from v0.1.0 to v0.4.0."
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'none'"
+  />
+  <meta name="theme-color" content="#f6f1e4" />
+  <link rel="canonical" href="https://deepeshgupta.dev/recalla/releases.html" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+  <canvas id="bg-canvas" class="bg-canvas" aria-hidden="true"></canvas>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top" id="top">
+    <div class="scroll-progress" aria-hidden="true"><span id="scroll-bar"></span></div>
+    <div class="wrap top-in">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <span>Recalla</span>
+      </a>
+
+      <nav class="nav" aria-label="Primary">
+        <a href="index.html#how">How it works</a>
+        <a href="index.html#dashboard">Dashboard</a>
+        <a href="index.html#numbers">Benchmarks</a>
+        <a href="releases.html" aria-current="page">Releases</a>
+        <a href="index.html#install">Install</a>
+      </nav>
+
+      <div class="top-act">
+        <a class="gh" href="https://github.com/damndeepesh/recalla" aria-label="Recalla on GitHub">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="index.html#install" data-open-install>Install Recalla</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="sec hero" aria-labelledby="h-rel">
+      <div class="wrap">
+        <p class="hero-meta hero-in d-0">
+          <a href="index.html">Back to overview</a>, latest v<span data-ver>0.4.0</span>
+        </p>
+
+        <div class="sec-head-split hero-in d-1">
+          <div>
+            <h1 id="h-rel" class="rel-title">What’s new in Recalla.</h1>
+            <p class="hero-sub">Every shipped version on main, from initial release to v0.4.0.</p>
+          </div>
+          <a class="rel-all" href="https://github.com/damndeepesh/recalla/blob/main/CHANGELOG.md">Full changelog on GitHub</a>
+        </div>
+
+        <ol class="vmap hero-in d-2" data-stagger>
+          <li class="vmap-row is-latest" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.4.0 <em class="vmap-badge">Latest</em></span>
+              <time datetime="2026-12-12">2026-12-12</time>
+            </div>
+            <div class="vmap-body">
+              <h3>Team sync, agent traces, and safer memory</h3>
+              <ul>
+                <li><code>recalla share</code> and <code>recalla sync</code> exchange memories with your team through a plain git repo.</li>
+                <li><code>recalla trace</code> and <code>recalla diagnose</code> show each agent's tool calls, tokens, injected memories and repeated failures.</li>
+                <li>Agent-written memories are checked for steering text before they are stored; stemmed search; whole-file staleness; local model servers for <code>extract --llm</code>; Windows fixes.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.3.2</span>
+              <time datetime="2026-11-25">2026-11-25</time>
+            </div>
+            <div class="vmap-body">
+              <h3>opencode backfill and Windows fixes</h3>
+              <ul>
+                <li><code>recalla backfill --harness opencode</code> imports opencode SQLite history read-only.</li>
+                <li>Fixed Windows verbatim paths in <code>hooks install</code> and MCP registration.</li>
+                <li>Added automated Windows <code>x86_64</code> release archives with checksums.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.3.1</span>
+              <time datetime="2026-11-24">2026-11-24</time>
+            </div>
+            <div class="vmap-body">
+              <h3>File-recall hook, review queue, and membench</h3>
+              <ul>
+                <li>Opt-in <code>--file-recall</code> PreToolUse hook injects file-anchored memories in 1.4 ms p95.</li>
+                <li>Added dashboard Review queue, <code>recalla promote</code>, and automatic contradiction resolution.</li>
+                <li>Added <code>pack --explain</code>, <code>recalla doctor</code>, <code>recalla forget</code>, 30-day ranking decay, and <code>membench</code>.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.3.0</span>
+              <time datetime="2026-11-23">2026-11-23</time>
+            </div>
+            <div class="vmap-body">
+              <h3>Selective backfill and redesigned dashboard</h3>
+              <ul>
+                <li>Added <code>backfill --dir</code>, <code>--session</code>, <code>--list</code>, and interactive <code>--pick</code>.</li>
+                <li>Redesigned <code>recalla ui</code> with activity charts, token savings, and session pack views.</li>
+                <li>Expanded extraction for bare imperatives and switch decisions.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.2.0 – 0.2.1</span>
+              <time datetime="2026-11-23">2026-11-23</time>
+            </div>
+            <div class="vmap-body">
+              <h3>Local web dashboard and prebuilt binaries</h3>
+              <ul>
+                <li>Shipped <code>recalla ui</code> on 127.0.0.1 with one-time auth, hook management, and pack inspection.</li>
+                <li>Published macOS (arm64, x86_64) and Linux (x86_64, arm64) release tarballs.</li>
+              </ul>
+            </div>
+          </li>
+
+          <li class="vmap-row" data-reveal-item>
+            <div class="vmap-ver">
+              <span class="vmap-tag">v0.1.0</span>
+              <time datetime="2026-11-22">2026-11-22</time>
+            </div>
+            <div class="vmap-body">
+              <h3>Core memory engine, code anchors, and MCP</h3>
+              <ul>
+                <li>SQLite + FTS5 store, blake3 UIDs, 3-layer secret redaction, and markdown mirror rebuild.</li>
+                <li>Claude Code and Codex backfill, session hooks, and 4-tool MCP server (~430 tokens).</li>
+                <li>Tree-sitter symbol anchors (Rust, Python, Go, TS, JS) with soft <code>needs_reverify</code> flags.</li>
+              </ul>
+            </div>
+          </li>
+
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <div class="foot-grid">
+        <div class="foot-brand">
+          <a class="brand" href="index.html">Recalla</a>
+          <p>Local-first memory for Claude Code and Codex. Source-linked, code-anchored, and packed to your token budget.</p>
+        </div>
+
+        <div class="foot-col">
+          <h3>Product</h3>
+          <ul>
+            <li><a href="index.html#how">How it works</a></li>
+            <li><a href="index.html#dashboard">Dashboard</a></li>
+            <li><a href="index.html#numbers">Benchmarks</a></li>
+            <li><a href="releases.html">Releases</a></li>
+            <li><a href="index.html#install">Install</a></li>
+          </ul>
+        </div>
+
+        <div class="foot-col">
+          <h3>Docs</h3>
+          <ul>
+            <li><a href="https://github.com/damndeepesh/recalla#readme">README</a></li>
+            <li><a href="https://github.com/damndeepesh/recalla/blob/main/ARCHITECTURE.md">Architecture</a></li>
+            <li><a href="https://github.com/damndeepesh/recalla/blob/main/CHANGELOG.md">Changelog</a></li>
+            <li><a href="https://github.com/damndeepesh/recalla/blob/main/SECURITY.md">Security</a></li>
+          </ul>
+        </div>
+
+        <div class="foot-col">
+          <h3>Project</h3>
+          <ul>
+            <li><a href="https://github.com/damndeepesh/recalla">GitHub</a></li>
+            <li><a href="https://crates.io/crates/recalla">crates.io</a></li>
+            <li><a href="https://github.com/damndeepesh/recalla/releases">Binaries</a></li>
+            <li><a href="https://github.com/damndeepesh/recalla/issues">Issues</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="foot-base">
+        <span>Apache-2.0 License · Built by <a href="https://deepeshgupta.dev">Deepesh Gupta</a></span>
+        <span>Zero third-party requests · Self-hosted fonts</span>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="modal" id="install-modal" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <p class="modal-ver">v<span data-ver>0.4.0</span> · Apache-2.0 · macOS, Linux &amp; WSL</p>
+          <h2 id="modal-title">Install &amp; set up Recalla</h2>
+        </div>
+        <button class="modal-close" id="modal-close" type="button" aria-label="Close install pop-up">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-install">
+          <div class="tablist" role="tablist" aria-label="Modal install method">
+            <button class="tab" role="tab" id="mt-cargo" aria-controls="mp-cargo" aria-selected="true" type="button">cargo install</button>
+            <button class="tab" role="tab" id="mt-binstall" aria-controls="mp-binstall" aria-selected="false" tabindex="-1" type="button">binstall</button>
+            <button class="tab" role="tab" id="mt-bin" aria-controls="mp-bin" aria-selected="false" tabindex="-1" type="button">Binary</button>
+          </div>
+
+          <div class="panel is-active" role="tabpanel" id="mp-cargo" aria-labelledby="mt-cargo">
+            <div class="cmd">
+              <span class="p" aria-hidden="true">$</span>
+              <code data-copy>cargo install recalla</code>
+              <button class="copy" type="button"><span class="copy-lbl">Copy</span></button>
+            </div>
+          </div>
+          <div class="panel" role="tabpanel" id="mp-binstall" aria-labelledby="mt-binstall" hidden>
+            <div class="cmd">
+              <span class="p" aria-hidden="true">$</span>
+              <code data-copy>cargo binstall recalla</code>
+              <button class="copy" type="button"><span class="copy-lbl">Copy</span></button>
+            </div>
+          </div>
+          <div class="panel" role="tabpanel" id="mp-bin" aria-labelledby="mt-bin" hidden>
+            <div class="cmd">
+              <span class="p" aria-hidden="true">$</span>
+              <code data-copy>tar -xzf recalla-v0.4.0-&lt;target&gt;.tar.gz</code>
+              <button class="copy" type="button"><span class="copy-lbl">Copy</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-steps">
+          <p class="modal-label">After installing, run in any project</p>
+          <ol class="modal-list">
+            <li>
+              <div class="modal-step-top">
+                <span class="step-num">01</span>
+                <strong>Backfill existing history</strong>
+                <button class="mini-copy" type="button" data-copy-text="recalla backfill">Copy command</button>
+              </div>
+              <code>recalla backfill</code>
+              <p>Reads Claude Code, Codex, and opencode sessions read-only; redacts secrets in 3 layers.</p>
+            </li>
+            <li>
+              <div class="modal-step-top">
+                <span class="step-num">02</span>
+                <strong>Connect session hooks</strong>
+                <button class="mini-copy" type="button" data-copy-text="recalla hooks install">Copy command</button>
+              </div>
+              <code>recalla hooks install</code>
+              <p>Injects budgeted memory on session start (13 ms p95) and backs up <code>settings.json</code>.</p>
+            </li>
+            <li>
+              <div class="modal-step-top">
+                <span class="step-num">03</span>
+                <strong>Inspect in the local dashboard</strong>
+                <button class="mini-copy" type="button" data-copy-text="recalla ui">Copy command</button>
+              </div>
+              <code>recalla ui</code>
+              <p>Opens on 127.0.0.1 with a one-time link to audit memories, packs, and stale anchors.</p>
+            </li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span>10 MB binary · Zero daemon · Zero LLM or network calls</span>
+        <div class="modal-foot-links">
+          <a href="index.html">Overview</a>
+          <a href="https://github.com/damndeepesh/recalla/releases">All binaries</a>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3.5 8.5l3 3 6-6.5" />
+    </svg>
+    <span id="toast-msg">Copied to clipboard</span>
+  </div>
+
+  <p class="sr" id="live" role="status" aria-live="polite"></p>
+  <script src="assets/app.js" defer></script>
+</body>
+</html>
