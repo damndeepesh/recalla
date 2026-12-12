@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::adapter::{Adapter, Ctx, Item, Recall, Support};
+use crate::adapter::{Adapter, Ctx, Item, Recall, Stored, Support};
 use crate::mcp::Client;
 use crate::tokens;
 
@@ -41,6 +41,19 @@ impl Mcp {
 impl Adapter for Mcp {
     fn name(&self) -> String {
         self.spec.name.clone()
+    }
+
+    fn store_text(&mut self, _ctx: &Ctx<'_>, text: &str) -> Result<Stored, String> {
+        let (tool, arg) = (self.spec.store_tool.clone(), self.spec.text_arg.clone());
+        Ok(
+            match self
+                .client()?
+                .call_raw(&tool, &json!({ arg.as_str(): text }))?
+            {
+                (false, _) => Stored::Accepted,
+                (true, why) => Stored::Refused(why),
+            },
+        )
     }
 
     fn feed_facts(&mut self, ctx: &Ctx<'_>) -> Result<Support, String> {

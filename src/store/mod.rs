@@ -30,16 +30,19 @@ pub use foreign::{OpencodePart, OpencodeSession, read_opencode};
 pub(crate) mod tests_support {
     pub(crate) use super::foreign::tests::fixture_db as opencode_fixture;
 }
-pub use ingest::{Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind};
+pub use ingest::{
+    AgentNode, AgentTrace, Checkpoint, SegmentRow, SourceRow, StoredEvent, StoredKind, TokenUsage,
+};
 pub use mirror::FullMemory;
 pub use pack::{InjectionStats, NewInjection, ProjectInjections, Via};
 pub use relation::CONFLICTS;
 pub use schema::version as schema_version;
 pub use search::{Filter, Hit};
 pub use ui::{
-    AnchorView, Cursor, InjectionBrief, InjectionDetail, InjectionFilter, InjectionRow,
-    MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page, ProvenanceView,
-    SessionDetail, SessionEvent, SessionFilter, SessionRow, SourceRef, saved_pct,
+    AnchorView, Cursor, InjectedMemory, InjectionBrief, InjectionDetail, InjectionFilter,
+    InjectionRow, MemoryBrief, MemoryDetail, MemoryFilter, MemoryRow, MemorySort, Overview, Page,
+    ProvenanceView, SessionDetail, SessionEvent, SessionFilter, SessionInjection, SessionRow,
+    SourceRef, saved_pct,
 };
 
 /// Store failures.
@@ -173,13 +176,8 @@ fn insert_in(
             r.get(0)
         })
         .optional()?;
-    let (id, outcome) = if let Some(id) = existing {
-        tx.execute(
-            "UPDATE memories SET seen_count = seen_count + 1,
-                 confidence = max(confidence, ?2), updated_at = ?3 WHERE id = ?1",
-            params![id, new.confidence, now],
-        )?;
-        (id, Insert::Duplicate(uid))
+    let id = if let Some(id) = existing {
+        id
     } else {
         let (project, path) = new.scope.parts();
         tx.execute(
@@ -198,9 +196,9 @@ fn insert_in(
                 now
             ],
         )?;
-        (tx.last_insert_rowid(), Insert::Inserted(uid))
+        tx.last_insert_rowid()
     };
-    tx.execute(
+    let new_provenance = tx.execute(
         "INSERT OR IGNORE INTO provenance
              (memory_id, origin, harness, session_id, message_uuid, source_path, line,
               git_commit, created_at)
@@ -217,7 +215,26 @@ fn insert_in(
             now
         ],
     )?;
-    Ok(outcome)
+    if existing.is_none() {
+        return Ok(Insert::Inserted(uid));
+    }
+    // Re-extracting a source line already on record (a rebuild or extractor
+    // upgrade replays history) is not a new sighting: it must not inflate
+    // `seen_count` or refresh `updated_at`, which the pack's decay reads.
+    let replay = new_provenance == 0 && prov.origin == Origin::Backfill;
+    if replay {
+        tx.execute(
+            "UPDATE memories SET confidence = max(confidence, ?2) WHERE id = ?1",
+            params![id, new.confidence],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE memories SET seen_count = seen_count + 1,
+                 confidence = max(confidence, ?2), updated_at = ?3 WHERE id = ?1",
+            params![id, new.confidence, now],
+        )?;
+    }
+    Ok(Insert::Duplicate(uid))
 }
 
 /// Default time a statement waits on another writer.
@@ -344,9 +361,17 @@ impl Store {
             for a in anchors {
                 tx.execute(
                     "INSERT OR IGNORE INTO anchors
-                         (memory_id, path, symbol, lang, content_hash, git_commit)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![id, a.path, a.symbol, a.lang, a.content_hash, a.git_commit],
+                         (memory_id, path, symbol, lang, content_hash, git_commit, lines)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        id,
+                        a.path,
+                        a.symbol,
+                        a.lang,
+                        a.content_hash,
+                        a.git_commit,
+                        a.lines
+                    ],
                 )?;
             }
         }
@@ -395,7 +420,7 @@ impl Store {
         memory.anchors = self
             .conn
             .prepare_cached(
-                "SELECT a.path, a.symbol, a.lang, a.content_hash, a.git_commit
+                "SELECT a.path, a.symbol, a.lang, a.content_hash, a.git_commit, a.lines
                  FROM anchors a JOIN memories m ON m.id = a.memory_id
                  WHERE m.uid = ?1 ORDER BY a.id",
             )?
@@ -406,6 +431,7 @@ impl Store {
                     lang: r.get(2)?,
                     content_hash: r.get(3)?,
                     git_commit: r.get(4)?,
+                    lines: r.get(5)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -424,15 +450,17 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = require(&tx, uid)?;
         let added = tx.execute(
-            "INSERT OR IGNORE INTO anchors (memory_id, path, symbol, lang, content_hash, git_commit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT OR IGNORE INTO anchors
+                 (memory_id, path, symbol, lang, content_hash, git_commit, lines)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 id,
                 anchor.path,
                 anchor.symbol,
                 anchor.lang,
                 anchor.content_hash,
-                anchor.git_commit
+                anchor.git_commit,
+                anchor.lines
             ],
         )?;
         if added > 0 {
@@ -479,6 +507,61 @@ impl Store {
     /// `NotFound` if the memory doesn't exist.
     pub fn archive(&mut self, uid: &str) -> Result<(), StoreError> {
         self.set_status(uid, Status::Archived)
+    }
+
+    /// Marks a memory shared with the team (`true`) or private again. Only
+    /// durable, project-scoped kinds can be shared; preferences, tasks and
+    /// global memories never leave the machine. Sharing does not bump
+    /// `updated_at`.
+    ///
+    /// # Errors
+    /// `NotFound` if the memory doesn't exist; `Invalid` if sharing it is not
+    /// allowed.
+    pub fn set_shared(&mut self, uid: &str, shared: bool) -> Result<(), StoreError> {
+        let now = (self.clock)();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require(&tx, uid)?;
+        if shared {
+            let (kind, project): (String, Option<String>) = tx.query_row(
+                "SELECT kind, scope_project FROM memories WHERE uid = ?1",
+                [uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if !matches!(kind.as_str(), "decision" | "fact" | "procedure" | "gotcha") {
+                return Err(StoreError::Invalid(format!(
+                    "a {kind} memory can't be shared"
+                )));
+            }
+            if project.is_none() {
+                return Err(StoreError::Invalid(
+                    "global memories can't be shared; promote it to a project first".to_owned(),
+                ));
+            }
+        }
+        tx.execute(
+            "UPDATE memories SET shared_at = ?2 WHERE uid = ?1",
+            params![uid, shared.then_some(now)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// When the memory was shared, or `None` if private or unknown.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn shared_at(&self, uid: &str) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT shared_at FROM memories WHERE uid = ?1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// Makes a memory active again, clearing any supersede link.
@@ -558,6 +641,31 @@ mod tests {
     fn opens_in_memory_at_current_schema() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(store.user_version().unwrap(), schema_version());
+    }
+
+    #[test]
+    fn share_rules() {
+        let mut store = Store::open_in_memory().unwrap();
+        let p = Provenance::new(Origin::Remember);
+        let global = mem("global fact");
+        let guid = store.insert(&global, &p).unwrap().uid().to_owned();
+        assert!(store.set_shared(&guid, true).is_err(), "global");
+        let mut proj = mem("proj fact");
+        proj.scope = Scope::Project("p".into());
+        let u = store.insert(&proj, &p).unwrap().uid().to_owned();
+        store.set_shared(&u, true).unwrap();
+        assert!(store.shared_at(&u).unwrap().is_some());
+        store.set_shared(&u, false).unwrap();
+        assert_eq!(store.shared_at(&u).unwrap(), None);
+        let mut pref = mem("a pref");
+        pref.kind = Kind::Preference;
+        pref.scope = Scope::Project("p".into());
+        let pu = store.insert(&pref, &p).unwrap().uid().to_owned();
+        assert!(store.set_shared(&pu, true).is_err(), "preference");
+        assert!(matches!(
+            store.set_shared("nope", true),
+            Err(StoreError::NotFound(_))
+        ));
     }
 
     fn mem(text: &str) -> NewMemory {
@@ -666,7 +774,23 @@ mod tests {
         s.insert(&mem("a"), &prov(1)).unwrap();
         let m = s.get(&uid).unwrap().unwrap();
         assert_eq!(m.provenance.len(), 2);
-        assert_eq!(m.seen_count, 4);
+        // A repeated `remember` counts; replaying the same backfill line does not.
+        assert_eq!(m.seen_count, 3);
+    }
+
+    #[test]
+    fn replaying_a_backfill_line_is_not_a_new_sighting() {
+        let clock = Arc::new(AtomicI64::new(1000));
+        let mut s = store_at(&clock);
+        let uid = s.insert(&mem("a"), &prov(1)).unwrap().uid().to_owned();
+        clock.store(5000, Ordering::SeqCst);
+        s.insert(&mem("a"), &prov(1)).unwrap();
+        let m = s.get(&uid).unwrap().unwrap();
+        assert_eq!((m.seen_count, m.updated_at), (1, 1000));
+        // A different line is a real second sighting.
+        s.insert(&mem("a"), &prov(2)).unwrap();
+        let m = s.get(&uid).unwrap().unwrap();
+        assert_eq!((m.seen_count, m.updated_at), (2, 5000));
     }
 
     #[test]

@@ -7,12 +7,16 @@
 pub mod anchor;
 pub mod archive;
 pub mod cli;
+pub mod diagnose;
 pub mod doctor;
 pub mod extract;
+pub mod guard;
 pub mod harness;
 pub mod hook;
 pub mod hooks_cfg;
 pub mod ingest;
+pub mod init_cmd;
+pub mod llm_cmd;
 pub mod mcp;
 pub mod mirror;
 pub mod model;
@@ -22,6 +26,9 @@ pub mod paths;
 pub mod redact;
 pub mod select;
 pub mod store;
+pub mod sync_cmd;
+pub mod team;
+pub mod trace;
 pub mod ui;
 
 /// Crate version, as reported by `recalla --version`.

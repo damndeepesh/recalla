@@ -123,6 +123,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     let mut checks = vec![
         check_binary(inputs),
         check_hooks(inputs),
+        check_hook_binary(inputs),
         check_mcp_claude(inputs),
         check_mcp_codex(inputs),
         db_check,
@@ -131,6 +132,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     checks.push(check_last_capture(inputs, store.as_ref()));
     checks.push(check_last_injection(inputs, store.as_ref()));
     checks.push(check_mirror(store.as_ref()));
+    checks.push(check_team(inputs, store.as_ref()));
     checks.push(check_hook_log(&inputs.data_dir));
     checks
 }
@@ -275,6 +277,52 @@ fn check_hooks(inputs: &Inputs) -> Check {
                 .hint("recalla hooks install")
             }
         }
+    }
+}
+
+/// `recalla --version` of `exe`, or `None` when it cannot be run.
+fn binary_version(exe: &Path) -> Option<String> {
+    let out = std::process::Command::new(exe)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let v = text.trim().strip_prefix("recalla ")?;
+    out.status.success().then(|| v.to_owned())
+}
+
+/// Hooks call an absolute binary path written at install time. After an
+/// upgrade that path can still be an older build, which then captures with an
+/// older schema and extractor than the CLI the user runs.
+fn check_hook_binary(inputs: &Inputs) -> Check {
+    let name = "hook binary";
+    let Some(settings) = inputs.settings.as_deref() else {
+        return Check::new(name, Level::Skip, "no settings path");
+    };
+    let Ok(exes) = hooks_cfg::hook_exes(settings) else {
+        return Check::new(name, Level::Skip, "settings unreadable (see hooks)");
+    };
+    if exes.is_empty() {
+        return Check::new(name, Level::Skip, "no hooks installed");
+    }
+    let mut stale = Vec::new();
+    for exe in &exes {
+        match binary_version(exe) {
+            Some(v) if v == crate::VERSION => {}
+            Some(v) => stale.push(format!("{} is v{v}", exe.display())),
+            None => stale.push(format!("{} does not run", exe.display())),
+        }
+    }
+    if stale.is_empty() {
+        Check::new(name, Level::Ok, format!("v{}", crate::VERSION))
+    } else {
+        Check::new(
+            name,
+            Level::Warn,
+            format!("{}; this is v{}", stale.join(", "), crate::VERSION),
+        )
+        .hint("recalla hooks install (rewrites the hook paths to this binary)")
     }
 }
 
@@ -464,6 +512,39 @@ fn check_mirror(store: Option<&Store>) -> Check {
     }
 }
 
+/// Team sharing is optional: never worse than `Ok`. The team repo is passed
+/// to `recalla sync` each time and not stored, so no last-sync time exists;
+/// what is derivable is what sharing has left in the database.
+fn check_team(inputs: &Inputs, store: Option<&Store>) -> Check {
+    let name = "team";
+    let Some(store) = store else {
+        return Check::new(name, Level::Skip, "no database");
+    };
+    match store.team_counts() {
+        Ok((0, 0, _)) => {
+            let mut detail = String::from("not in use");
+            if let Some((at, repo)) = crate::team::last_sync(&inputs.data_dir) {
+                let _ = write!(detail, "; last sync {} ({repo})", age(inputs.now_ms, at));
+            }
+            Check::new(name, Level::Ok, detail)
+        }
+        Ok((shared, received, dormant)) => {
+            let mut detail = format!("{shared} shared by you, {received} from teammates");
+            if dormant > 0 {
+                let _ = write!(detail, " ({dormant} waiting for a local checkout)");
+            }
+            match crate::team::last_sync(&inputs.data_dir) {
+                Some((at, repo)) => {
+                    let _ = write!(detail, "; last sync {} ({repo})", age(inputs.now_ms, at));
+                }
+                None => detail.push_str("; never synced from this machine"),
+            }
+            Check::new(name, Level::Ok, detail)
+        }
+        Err(e) => Check::new(name, Level::Warn, clip(&e.to_string())),
+    }
+}
+
 fn check_hook_log(data_dir: &Path) -> Check {
     let name = "hook log";
     let lines = hook::log_tail(data_dir, HOOK_LOG_LINES);
@@ -481,6 +562,35 @@ fn check_hook_log(data_dir: &Path) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_check_is_never_a_problem() {
+        use crate::model::{Kind, NewMemory, Origin, Provenance, Scope};
+        let tmp = tempfile::tempdir().unwrap();
+        let inputs = Inputs::from_env(tmp.path().to_path_buf(), None);
+        assert_eq!(check_team(&inputs, None).level, Level::Skip);
+        let mut store = Store::open_in_memory().unwrap();
+        let c = check_team(&inputs, Some(&store));
+        assert_eq!((c.level, c.detail.as_str()), (Level::Ok, "not in use"));
+        let new = NewMemory {
+            kind: Kind::Fact,
+            text: "Tests live in tests/".into(),
+            scope: Scope::Project("team:github.com/org/app".into()),
+            confidence: 0.8,
+            importance: 2,
+        };
+        let prov = Provenance {
+            harness: Some("Alice".into()),
+            ..Provenance::new(Origin::Team)
+        };
+        store.import_team(&new, &prov, 1, &[]).unwrap();
+        let c = check_team(&inputs, Some(&store));
+        assert_eq!(c.level, Level::Ok);
+        assert_eq!(
+            c.detail,
+            "0 shared by you, 1 from teammates (1 waiting for a local checkout); never synced from this machine"
+        );
+    }
 
     #[test]
     fn age_buckets() {

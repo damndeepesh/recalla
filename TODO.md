@@ -18,7 +18,7 @@
 ## v0.2.0
 
 - [x] `recalla ui`: local dashboard with connector status (branch feature/ui)
-- [ ] PR for feature/ui, then release v0.2.0 (version bump, CHANGELOG, publish, tag) on the user's go
+- [x] PR for feature/ui, then release v0.2.0
 
 ## v0.4.0 (plan: .agent/plans/v0.4.0.md)
 
@@ -28,6 +28,7 @@
 - [x] 4 feature/pack-explain
 - [x] 5 feature/supersede-contradiction
 - [x] 6 feature/promote-global
+- [x] extract-llm (plan .agent/plans/extract-llm.md): steps 1-8; merged into dev (local). Deferred: `backfill --extract-llm`, doctor line for claude CLI, `--rebuild-llm`, LLM chunker groups by event-id order (interleaved live sessions make tiny skipped chunks), timeout leaves reader threads if claude has grandchildren
 - [x] 7 feature/triage-ui
 - [x] 8 feature/pretooluse-recall (opt-in; per-file bench pending)
 - [x] 9 feature/ttl-decay
@@ -37,5 +38,18 @@
 - [x] feature/windows-release: Windows zip in the release workflow (next release)
 - [x] fix/windows-exe-path: hook/MCP exe path without the verbatim prefix (reported by a Windows user on 0.3.1)
 - [x] feature/harness-opencode: opencode backfill via read-only SQLite export (D-032); verified on a real database
+- [x] feature/pack-gate: quality gate, rationale join, documented-command filter, extractor v4 (D-035)
+- [x] feature/diagnose: detectors, CLI, opt-in memory feed, session-page panel (D-036; plan .agent/plans/diagnose.md)
+- [x] feature/question-decisions: AskUserQuestion answers as decisions (D-038)
 - [ ] harnesses next: Copilot CLI, Gemini CLI / agy, Cursor transcripts (plan: .agent/plans/harnesses.md)
 - [x] chore/release-0.3.2: version, changelog, web version (not published; owner go needed)
+
+## Quality (2026-12)
+
+- [x] fix/fts-stemming: porter stemming for memory search (D-043)
+- [x] feature/anchor-churn: line signatures flag rewritten files (D-044)
+- [x] session-start latency regression: 24.9 ms to 17.4 ms p95 (bisected; guard, one_line, path memo)
+- [ ] hybrid retrieval with optional local embeddings
+- [x] provider-agnostic LLM extractor (OpenAI-compatible local endpoint, D-045)
+- [x] Windows CI: main-thread stack overflow (D-046)
+- [ ] v0.4.0 release (owner go)

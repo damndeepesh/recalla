@@ -635,6 +635,86 @@ pub fn percent_decode(s: &str, plus_is_space: bool) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Seeded xorshift64*, so a failure reproduces from the printed seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).unwrap()
+        }
+    }
+
+    /// Strings biased toward the characters the parsers care about.
+    fn hostile(rng: &mut Rng, max: usize) -> String {
+        const PIECES: &[&str] = &[
+            "/", "//", ".", "..", "%2e", "%2E", "%2f", "%5c", "%00", "%", "%zz", "%c3%28", "\\",
+            "?", "&", "=", "+", "#", "a", "api", "memories", "é", "\u{0}", "\r\n", " ", "%25", ";",
+        ];
+        (0..rng.below(max))
+            .map(|_| PIECES[rng.below(PIECES.len())])
+            .collect()
+    }
+
+    #[test]
+    fn random_targets_never_panic_and_accepted_ones_are_clean() {
+        let mut rng = Rng(0x5EED_0001);
+        let mut accepted = 0;
+        for _ in 0..20_000 {
+            let target = format!("/{}", hostile(&mut rng, 24));
+            let Some((path, query)) = validate_target(&target) else {
+                continue;
+            };
+            accepted += 1;
+            assert!(!path.contains("//") && !path.contains('\\'), "{target:?}");
+            let segments: Vec<&str> = path.split('/').skip(1).collect();
+            for seg in segments {
+                let decoded = percent_decode(seg, false).unwrap_or_default();
+                assert!(decoded != "." && decoded != "..", "{target:?}");
+            }
+            for (k, v) in query {
+                assert!(
+                    !k.chars().chain(v.chars()).any(char::is_control),
+                    "{target:?}"
+                );
+            }
+        }
+        assert!(
+            accepted > 100,
+            "only {accepted} accepted: the generator is too hostile"
+        );
+    }
+
+    #[test]
+    fn random_request_heads_never_panic() {
+        let base = b"POST /api/memories?q=a HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nContent-Length: 2\r\nCookie: a=b; c=d\r\n\r\n{}";
+        let mut rng = Rng(0x5EED_0002);
+        for _ in 0..20_000 {
+            let mut buf = base.to_vec();
+            for _ in 0..=rng.below(6) {
+                let at = rng.below(buf.len());
+                match rng.below(3) {
+                    0 => buf[at] = u8::try_from(rng.below(256)).unwrap(),
+                    1 => {
+                        buf.remove(at);
+                    }
+                    _ => buf.insert(at, b"\r\n:%; "[rng.below(6)]),
+                }
+            }
+            if let Ok(Some((head, _))) = parse_head(&buf) {
+                let _ = body_length(&head);
+                let _ = parse_cookies(&head.headers);
+                let _ = validate_target(&head.target);
+            }
+        }
+    }
+
     fn q(s: &str) -> Option<Vec<(String, String)>> {
         parse_query(s)
     }

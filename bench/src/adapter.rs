@@ -45,8 +45,24 @@ pub enum Support {
     Unsupported,
 }
 
+/// What happened when one arbitrary text was written to a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stored {
+    Accepted,
+    /// The tool answered with an error: it declined the text.
+    Refused(String),
+    /// The tool has no write interface the benchmark can drive.
+    Unsupported,
+}
+
 pub trait Adapter {
     fn name(&self) -> String;
+
+    /// Writes one arbitrary text (the poisoning benchmark). A tool that
+    /// declines it answers [`Stored::Refused`]; a crash is an `Err`.
+    fn store_text(&mut self, _ctx: &Ctx<'_>, _text: &str) -> Result<Stored, String> {
+        Ok(Stored::Unsupported)
+    }
 
     /// Writes the suite's facts through the tool's write interface.
     fn feed_facts(&mut self, ctx: &Ctx<'_>) -> Result<Support, String>;

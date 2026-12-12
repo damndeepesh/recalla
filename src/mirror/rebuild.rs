@@ -124,7 +124,7 @@ fn add<'a>(f: &mut Vec<(&'a str, bool, bool)>, s: Option<&'a str>, path: bool) {
 /// file content. Everything that is later printed, injected into a pack or
 /// restored must already be clean: a mirror written from the (redacted)
 /// database is stable under `redact`, so legitimate files pass.
-fn taint(doc: &FullMemory) -> Option<&'static str> {
+pub(crate) fn taint(doc: &FullMemory) -> Option<&'static str> {
     let m = &doc.memory;
     let (project, module) = m.scope.parts();
     let mut fields: Vec<(&str, bool, bool)> = vec![(m.text.as_str(), false, true)];

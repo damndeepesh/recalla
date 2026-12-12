@@ -4,6 +4,61 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added (staleness)
+- Memories tied to a whole file (no symbol) are flagged `needs_reverify` once most of the file has been rewritten, not only when it is deleted. Works for any language. Schema v14; older anchors start being watched on their next check (D-044).
+
+### Fixed (Windows)
+- Team sync on Windows: git's CRLF conversion broke team files. `sync` now writes `recalla/.gitattributes` (`* -text`) and import accepts files that were already converted (D-047).
+- Debug builds of the CLI overflowed the 1 MB main-thread stack on Windows (the session-start hook and `backfill --pick` crashed). The CLI now runs on a thread with an 8 MB stack on every platform (D-046).
+
+### Fixed (performance)
+- Session-start and MCP recall p95 at 100k memories: 24.9 ms to 17.4 ms. The injection guard now runs only on memories that fit the budget, line rendering is one pass, and staleness checks resolve each file once.
+
+### Changed (search)
+- Memory search stems words, so `cached` finds `caching` and `retry` finds `retries`. Schema v13 reindexes existing memories on first open (D-043).
+
+### Added
+- `recalla extract --llm --endpoint URL --model NAME`: run the LLM pass on a model server on this machine (Ollama, llama.cpp, LM Studio, vLLM; OpenAI chat API). Loopback addresses only, plain HTTP, no key, no new dependency (D-045).
+- `recalla extract --llm [--yes] [--dry-run] [--max-chunks N] [--json]`: opt-in second extraction pass through your own `claude` CLI (subscription, no API key). Shows an estimate and asks first; resumable after a usage limit; adds self-contained memories at confidence <= 0.6 tagged `extractor=llm` (shown by `why`). Never demotes existing memories (D-033).
+
+### Added (memory integrity, D-042)
+- Write-path guard: MCP `remember` refuses text that tries to steer the agent (instruction override, fake system markers, hide-from-user, exfiltration, `curl | sh`); the pack never injects override text from any origin.
+- Agent-written memories are stored at confidence 0.7 and labelled `(agent)` in the pack until you `confirm` them; unconfirmed memories untouched for 60 days show `(Nd old)`.
+- `membench poison`: write-path safety benchmark (14 steering texts, 8 honest look-alikes).
+
+### Changed
+- MCP `remember` no longer stores at confirmed confidence, so agent memories fade like any unconfirmed one.
+
+### Added (team sync)
+- `recalla share <id>` / `recalla unshare <id>`: opt one decision, convention, gotcha or architecture memory into team sharing (never preferences).
+- `recalla sync --repo DIR [--dry-run] [--allow ID]`: exchange shared memories through a plain git repo (pull --rebase, import, retract own, export, commit, push). Projects match by normalized git remote; unmatched or unapproved ones stay dormant (approve with `--allow`; projects you share from are approved). Teammate files are validated (portable id, slug match, symlink-safe writes) and redacted both ways (D-040).
+- Team memories enter packs labelled `(team: author)`; `why` shows author and date, `doctor` reports team state, and the dashboard badges team memories.
+
+### Added (agent trace)
+- `recalla trace <session> [--json] [--otlp FILE]`: per-agent tree for a session (main + sub-agents) with tool calls, errors, tokens, injected memories and diagnose findings. Text, JSON (`schema: 1`) or an OTLP JSON file; no network, no new dependency. The dashboard session page gets an Agents panel (D-041).
+- Schema v12 (on v11): events also store the provider message id so token usage counts once per message across ingest batches.
+- Injection `via` now distinguishes `session-start` and `file-recall` (older `hook` rows still display).
+- Schema v11: events store `agent_id`, model and token usage (Claude Code, Codex and opencode; `agent_id` is Claude Code only). Memory injections are linked to their session.
+
+### Changed (agent trace)
+- The first backfill after upgrading re-reads Claude transcripts (schema v11/v12 reset source identities and v12 clears Claude token counts to re-attach them once) to fill the new columns; no memories are duplicated.
+
+### Added (diagnose)
+- `recalla diagnose`: finds repeated failures, same-error retries, edit churn and failed stretches in past Claude, Codex and opencode sessions (current project, last 30 days by default; `--all`, `--all-time`, `--session`, `--json`). The session page in `recalla ui` lists a session's findings. `--remember` (opt-in) stores a gotcha with the failing command, never its output, for commands that failed repeatedly in 2+ sessions (D-036).
+
+### Added (questions)
+- Your answers to Claude Code question prompts become decisions ("What should 0.3.1 contain → Everything on dev", with the chosen option's description as the reason). The next `extract` re-reads history (extractor v5) (D-038).
+
+### Changed
+- Quality gate on rule-extracted decisions and preferences: fragments, workflow chatter, unresolvable references ("option 1"), pasted skill arguments and unexplained assistant narration no longer become memories; a decision keeps a directly following "Because..." sentence (D-035). The next `extract` re-runs history (extractor v4) and archives what no longer passes.
+- Packs skip procedures already documented in the project's AGENTS.md/CLAUDE.md and show at most 3 commands.
+
+### Fixed
+- A rebuild or extractor upgrade no longer inflates `seen_count` or refreshes `updated_at` (replayed history is not a new sighting, D-037).
+- Text inside `<pasted_content>` is no longer mined for memories.
+
 ## [0.3.2] - 2026-11-25
 
 - opencode support: `recalla backfill --harness opencode` (or `--harness all`, the default) imports opencode history. The SQLite database is read-only and exported to private JSONL under `<data>/import/opencode/` (D-032). Backfill and MCP only; no capture hook yet.
@@ -111,7 +166,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `redact_path` for cwd/branch (no entropy layer) so project keys survive random path components
 - Claude Code hooks: `recalla hook session-start|capture`, `recalla hooks install|uninstall|status` (never block; settings backed up, atomic, order-preserving)
 
-[Unreleased]: https://github.com/damndeepesh/recalla/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/damndeepesh/recalla/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/damndeepesh/recalla/compare/v0.3.2...v0.4.0
 [0.3.0]: https://github.com/damndeepesh/recalla/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/damndeepesh/recalla/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/damndeepesh/recalla/compare/v0.1.0...v0.2.0

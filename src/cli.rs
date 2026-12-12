@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -14,8 +14,11 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::anchor;
+use crate::diagnose;
 use crate::doctor;
 use crate::extract;
+use crate::extract::llm::backend::{Backend, ClaudeCli};
+use crate::extract::llm::local::LocalEndpoint;
 use crate::extract::scope::project_key;
 use crate::harness::{claude, codex, opencode};
 use crate::hook::{self, Ctx};
@@ -31,6 +34,7 @@ use crate::pack;
 use crate::paths;
 use crate::select::{self, Selection};
 use crate::store::{Filter, Hit, Store, Via};
+use crate::trace;
 
 #[derive(Debug, Parser)]
 #[command(name = "recalla", version, about, arg_required_else_help = true)]
@@ -134,6 +138,26 @@ enum Command {
         /// Archive backfill-only memories and re-derive everything.
         #[arg(long)]
         rebuild: bool,
+        /// Also ask your `claude` CLI to propose memories (opt-in, uses your subscription).
+        #[arg(long, conflicts_with = "rebuild")]
+        llm: bool,
+        /// With --llm: don't ask for confirmation (required when not on a terminal).
+        #[arg(long, requires = "llm")]
+        yes: bool,
+        /// With --llm: show the estimate and stop.
+        #[arg(long, requires = "llm")]
+        dry_run: bool,
+        /// With --llm: stop after this many calls.
+        #[arg(long, requires = "llm", value_name = "N")]
+        max_chunks: Option<u64>,
+        /// With --llm: use an OpenAI-compatible model server on this machine
+        /// instead of the `claude` CLI (Ollama, llama.cpp, LM Studio, vLLM).
+        /// Loopback only, e.g. `http://localhost:11434/v1`.
+        #[arg(long, requires_all = ["llm", "model"], value_name = "URL")]
+        endpoint: Option<String>,
+        /// With --endpoint: the model name the server knows, e.g. qwen2.5:7b.
+        #[arg(long, requires = "endpoint", value_name = "NAME")]
+        model: Option<String>,
         /// Don't update the markdown mirror afterwards.
         #[arg(long)]
         no_mirror: bool,
@@ -212,6 +236,41 @@ enum Command {
         /// Show each candidate's score parts and why it was included or dropped.
         #[arg(long)]
         explain: bool,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Set everything up in one go: hooks, session history, MCP, then a health check.
+    Init {
+        /// Skip the confirmation prompt (required when not on a terminal).
+        #[arg(long)]
+        yes: bool,
+        /// Show what would happen; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not install the Claude Code hooks.
+        #[arg(long)]
+        no_hooks: bool,
+        /// Do not import session history.
+        #[arg(long)]
+        no_backfill: bool,
+        /// Do not register the MCP server.
+        #[arg(long)]
+        no_mcp: bool,
+        /// Also recall memories anchored to a file before Read/Edit/Write.
+        #[arg(long)]
+        file_recall: bool,
+        /// Claude Code settings file [default: `$CLAUDE_CONFIG_DIR/settings.json` or `~/.claude/settings.json`].
+        #[arg(long, value_name = "PATH")]
+        settings: Option<PathBuf>,
+        /// Claude config dir to import from [default: `$CLAUDE_CONFIG_DIR` or `~/.claude`].
+        #[arg(long, value_name = "DIR")]
+        root: Option<PathBuf>,
+        /// Codex home to import from.
+        #[arg(long, value_name = "DIR")]
+        codex_root: Option<PathBuf>,
+        /// opencode data dir to import from.
+        #[arg(long, value_name = "DIR")]
+        opencode_root: Option<PathBuf>,
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
     },
@@ -296,6 +355,49 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find repeated failures, retry loops and edit churn in past sessions.
+    Diagnose {
+        /// Only this session (id or prefix).
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
+        /// Project directory [default: the git toplevel of the current directory].
+        #[arg(long, value_name = "PROJECT", conflicts_with = "all")]
+        project: Option<String>,
+        /// Every project, not just the current one.
+        #[arg(long)]
+        all: bool,
+        /// Look back this many days [default: 30].
+        #[arg(long, value_name = "DAYS", conflicts_with = "all_time")]
+        since: Option<u32>,
+        /// All history, no look-back limit.
+        #[arg(long = "all-time")]
+        all_time: bool,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+        /// Also store a gotcha (the failing command only, never its output) for
+        /// each command that failed repeatedly in 2+ sessions.
+        #[arg(long)]
+        remember: bool,
+        /// Print as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one session's agent tree, injections and findings (text, JSON or OTLP).
+    Trace {
+        /// Session id (exact).
+        session_id: String,
+        /// Harness the session came from [default: look in all].
+        #[arg(long, value_parser = trace::HARNESSES)]
+        harness: Option<String>,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+        /// Print as JSON (`schema: 1`).
+        #[arg(long)]
+        json: bool,
+        /// Also write OTLP/JSON traces to this file (atomic; never through a symlink).
+        #[arg(long, value_name = "FILE")]
+        otlp: Option<PathBuf>,
+    },
     /// Confirm a memory is still right: re-anchor it to the code as it is now.
     Confirm {
         /// Memory id or a prefix of at least 4 hex characters.
@@ -307,6 +409,35 @@ enum Command {
     Forget {
         /// Memory id or a prefix of at least 4 hex characters.
         id: String,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Share a decision, fact, procedure or gotcha with your team (project memories only).
+    Share {
+        /// Memory id or a prefix of at least 4 hex characters.
+        id: String,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Stop sharing a memory with your team.
+    Unshare {
+        /// Memory id or a prefix of at least 4 hex characters.
+        id: String,
+        #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Exchange shared memories with teammates through a git repo (pull, import, export, push).
+    Sync {
+        /// The team git repo (a clone you can push to).
+        #[arg(long, value_name = "DIR")]
+        repo: PathBuf,
+        /// Show what would be imported and exported; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Accept team memories for this project id (host/org/repo) when you
+        /// have it checked out. Projects you share from are accepted already.
+        #[arg(long, value_name = "ID")]
+        allow: Vec<String>,
         #[arg(long, value_name = "PATH", help = DATA_DIR_HELP)]
         data_dir: Option<PathBuf>,
     },
@@ -463,6 +594,12 @@ where
         Command::Extract {
             data_dir,
             rebuild,
+            llm,
+            yes,
+            dry_run,
+            max_chunks,
+            endpoint,
+            model,
             no_mirror,
             json,
         } => {
@@ -470,6 +607,37 @@ where
                 Ok(d) => d,
                 Err(msg) => return emit(err, &msg, USAGE),
             };
+            if llm {
+                let backend: Box<dyn Backend> = match (endpoint, model) {
+                    (Some(url), Some(model)) => match LocalEndpoint::new(&url, &model) {
+                        Ok(b) => Box::new(b),
+                        Err(msg) => return emit(err, &format!("error: {msg}\n"), USAGE),
+                    },
+                    _ => Box::new(ClaudeCli::new()),
+                };
+                let args = crate::llm_cmd::Args {
+                    yes,
+                    dry_run,
+                    max_chunks,
+                    json,
+                };
+                let code = match open_existing(&data_dir) {
+                    Ok(mut store) => crate::llm_cmd::execute(
+                        &mut store,
+                        &args,
+                        std::io::stdin().is_terminal(),
+                        &mut std::io::stdin().lock(),
+                        backend.as_ref(),
+                        out,
+                        err,
+                    ),
+                    Err(msg) => emit(err, &msg, USAGE),
+                };
+                if !(no_mirror || dry_run) {
+                    sync_mirror(&data_dir, err);
+                }
+                return code;
+            }
             match extract_into(&data_dir, rebuild) {
                 Ok(r) => {
                     if !no_mirror {
@@ -588,6 +756,46 @@ where
             file_recall,
             data_dir,
         } => run_hooks(action, settings, dry_run, file_recall, data_dir, out, err),
+        Command::Init {
+            yes,
+            dry_run,
+            no_hooks,
+            no_backfill,
+            no_mcp,
+            file_recall,
+            settings,
+            root,
+            codex_root,
+            opencode_root,
+            data_dir,
+        } => {
+            let data_dir = match resolve_data_dir(data_dir) {
+                Ok(d) => d,
+                Err(msg) => return emit(err, &msg, USAGE),
+            };
+            let args = crate::init_cmd::Args {
+                yes,
+                dry_run,
+                no_hooks,
+                no_backfill,
+                no_mcp,
+                file_recall,
+                settings,
+                root,
+                codex_root,
+                opencode_root,
+                data_dir,
+            };
+            crate::init_cmd::execute(
+                &args,
+                io::stdin().is_terminal(),
+                &mut io::stdin().lock(),
+                &crate::init_cmd::OnPath,
+                &mut |a, mut o: &mut dyn Write, mut e: &mut dyn Write| run(a, &mut o, &mut e),
+                out,
+                err,
+            )
+        }
         Command::Doctor {
             data_dir,
             settings,
@@ -620,8 +828,97 @@ where
             data_dir,
             json,
         } => run_check(project, data_dir, json, out, err),
+        Command::Diagnose {
+            session,
+            project,
+            all,
+            since,
+            all_time,
+            data_dir,
+            remember,
+            json,
+        } => {
+            let project = if all || session.is_some() {
+                None
+            } else {
+                project.or_else(default_project)
+            };
+            let since_days = if all_time {
+                None
+            } else {
+                Some(since.unwrap_or(diagnose::DEFAULT_SINCE_DAYS))
+            };
+            let opts = diagnose::Options {
+                session,
+                project,
+                since_days,
+            };
+            run_diagnose(&opts, data_dir, (json, remember), out, err)
+        }
+        Command::Trace {
+            session_id,
+            harness,
+            data_dir,
+            json,
+            otlp,
+        } => run_trace(
+            &session_id,
+            harness.as_deref(),
+            data_dir,
+            (json, otlp.as_deref()),
+            out,
+            err,
+        ),
         Command::Confirm { id, data_dir } => run_confirm(&id, data_dir, out, err),
         Command::Forget { id, data_dir } => run_forget(&id, data_dir, out, err),
+        Command::Share { id, data_dir } => run_share(&id, true, data_dir, out, err),
+        Command::Unshare { id, data_dir } => run_share(&id, false, data_dir, out, err),
+        Command::Sync {
+            repo,
+            dry_run,
+            allow,
+            data_dir,
+        } => {
+            let data_dir = match resolve_data_dir(data_dir) {
+                Ok(d) => d,
+                Err(msg) => return emit(err, &msg, USAGE),
+            };
+            let team = crate::team::team_id(&repo);
+            for id in &allow {
+                if let Err(msg) = crate::team::allow(&data_dir, &team, id) {
+                    return emit(err, &format!("error: {msg}\n"), USAGE);
+                }
+            }
+            let mut store = match open_existing(&data_dir) {
+                Ok(s) => s,
+                Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
+            };
+            let author = crate::team::git_author(&repo);
+            let args = crate::sync_cmd::Args {
+                repo,
+                dry_run,
+                allowed: crate::team::load_allowed(&data_dir, &team),
+            };
+            let code = crate::sync_cmd::execute(
+                &args,
+                &crate::sync_cmd::SystemGit,
+                &mut store,
+                &author,
+                out,
+                err,
+            );
+            if code == 0 && !dry_run {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| i64::try_from(d.as_millis()).ok())
+                    .unwrap_or(0);
+                if let Err(msg) = crate::team::record_sync(&data_dir, &args.repo, now) {
+                    let _ = writeln!(err, "warning: {msg}");
+                }
+            }
+            code
+        }
         Command::Promote {
             id,
             global: _,
@@ -801,6 +1098,96 @@ fn run_check(
     }
 }
 
+/// `recalla diagnose`: stuck patterns in past sessions. `(json, remember)`.
+fn run_diagnose(
+    opts: &diagnose::Options,
+    data_dir: Option<PathBuf>,
+    (json, remember): (bool, bool),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    let scope = format!(
+        "{}, {}",
+        opts.project.as_deref().unwrap_or("all projects"),
+        opts.since_days
+            .map_or_else(|| "all history".to_owned(), |d| format!("last {d} days")),
+    );
+    let result = open_existing(&data_dir).and_then(|mut s| {
+        let findings = diagnose::run(&s, opts, now).map_err(|e| e.to_string())?;
+        let fed = if remember {
+            let fed = diagnose::feed::remember(&mut s, &findings).map_err(|e| e.to_string())?;
+            if !fed.created.is_empty() {
+                warn_mirror(&mut s, &data_dir, err);
+            }
+            Some(fed)
+        } else {
+            None
+        };
+        Ok((findings, fed))
+    });
+    match result {
+        Ok((f, fed)) if json => {
+            let mut v = diagnose::report::json(&f, &scope);
+            v["remembered"] = fed.map_or(
+                Value::Null,
+                |d| json!({"created": d.created, "existing": d.existing}),
+            );
+            emit(out, &format!("{v}\n"), OK)
+        }
+        Ok((f, fed)) => {
+            let mut text = diagnose::report::text(&f, &scope);
+            if let Some(d) = fed.filter(|d| !d.created.is_empty() || d.existing > 0) {
+                let _ = writeln!(
+                    text,
+                    "\nremembered {} new gotcha{} ({} already known); review with `recalla search`, undo with `recalla forget <id>`",
+                    d.created.len(),
+                    if d.created.len() == 1 { "" } else { "s" },
+                    d.existing,
+                );
+            }
+            emit(out, &text, OK)
+        }
+        Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    }
+}
+
+/// `recalla trace <session>`. `(json, otlp file)`.
+fn run_trace(
+    session_id: &str,
+    harness: Option<&str>,
+    data_dir: Option<PathBuf>,
+    (json, otlp): (bool, Option<&std::path::Path>),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let result = open_existing(&data_dir)
+        .and_then(|s| trace::load(&s, session_id, harness))
+        .and_then(|t| {
+            if let Some(path) = otlp {
+                trace::write_file_atomic(path, format!("{}\n", trace::otlp(&t)).as_bytes())?;
+            }
+            Ok(t)
+        });
+    match result {
+        Ok(t) if json => emit(out, &format!("{}\n", trace::json(&t)), OK),
+        Ok(t) => emit(out, &trace::text(&t), OK),
+        Err(e) => emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    }
+}
+
 /// `recalla confirm <id>`.
 fn run_confirm(
     id: &str,
@@ -838,6 +1225,69 @@ fn run_confirm(
     }
 }
 
+/// Resolves a memory id or prefix to exactly one memory. On failure the
+/// message is already written to `err` and the exit code is returned.
+fn resolve_memory(store: &Store, id: &str, err: &mut impl Write) -> Result<Memory, u8> {
+    let found = match store.memories_by_uid_prefix(id) {
+        Ok(f) => f,
+        Err(e) => return Err(emit(err, &format!("error: {e}\n"), USAGE)),
+    };
+    match found.len() {
+        0 => Err(emit(
+            err,
+            &format!("error: no memory matches {id}\n"),
+            SOME_FAILED,
+        )),
+        1 => Ok(found.into_iter().next().expect("len is 1")),
+        n => {
+            let mut t = format!("error: {id} matches {n} memories; use a longer prefix:\n");
+            for m in &found {
+                let _ = writeln!(
+                    t,
+                    "  {}  {}",
+                    prefix(&m.uid, 12),
+                    truncate_chars(&clean(&m.text), 70)
+                );
+            }
+            Err(emit(err, &t, USAGE))
+        }
+    }
+}
+
+/// `recalla share <id>` / `recalla unshare <id>`.
+fn run_share(
+    id: &str,
+    shared: bool,
+    data_dir: Option<PathBuf>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let data_dir = match resolve_data_dir(data_dir) {
+        Ok(d) => d,
+        Err(msg) => return emit(err, &msg, USAGE),
+    };
+    let mut store = match open_existing(&data_dir) {
+        Ok(s) => s,
+        Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
+    };
+    let m = match resolve_memory(&store, id, err) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
+    if let Err(e) = store.set_shared(&m.uid, shared) {
+        return emit(err, &format!("error: {e}\n"), SOME_FAILED);
+    }
+    warn_mirror(&mut store, &data_dir, err);
+    let short = prefix(&m.uid, 8);
+    let text = truncate_chars(&clean(&m.text), 80);
+    let msg = if shared {
+        format!("Shared {short}: {text}\nUndo with: recalla unshare {short}\n")
+    } else {
+        format!("Unshared {short}: {text}\n")
+    };
+    emit(out, &msg, OK)
+}
+
 /// `recalla forget <id>`: archive one memory (human path, so Global memories
 /// are allowed). An ambiguous or malformed id is a usage error listing the
 /// candidates; an unknown id is a failure.
@@ -855,34 +1305,9 @@ fn run_forget(
         Ok(s) => s,
         Err(e) => return emit(err, &format!("error: {e}\n"), SOME_FAILED),
     };
-    let found = match store.memories_by_uid_prefix(id) {
-        Ok(f) => f,
-        Err(e) => return emit(err, &format!("error: {e}\n"), USAGE),
-    };
-    let m = match found.as_slice() {
-        [] => {
-            return emit(
-                err,
-                &format!("error: no memory matches {id}\n"),
-                SOME_FAILED,
-            );
-        }
-        [m] => m,
-        many => {
-            let mut t = format!(
-                "error: {id} matches {} memories; use a longer prefix:\n",
-                many.len()
-            );
-            for m in many {
-                let _ = writeln!(
-                    t,
-                    "  {}  {}",
-                    prefix(&m.uid, 12),
-                    truncate_chars(&clean(&m.text), 70)
-                );
-            }
-            return emit(err, &t, USAGE);
-        }
+    let m = match resolve_memory(&store, id, err) {
+        Ok(m) => m,
+        Err(code) => return code,
     };
     let short = prefix(&m.uid, 8);
     if m.status == Status::Archived {

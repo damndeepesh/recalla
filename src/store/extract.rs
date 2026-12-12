@@ -27,6 +27,8 @@ pub struct EventRow {
     pub ts: Option<i64>,
     /// Subagent record: its "user" turns are the orchestrator's, not the human's.
     pub sidechain: bool,
+    /// Subagent that produced the event; `None` is the main agent.
+    pub agent_id: Option<String>,
 }
 
 fn event_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
@@ -48,6 +50,7 @@ fn event_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
         text: r.get(11)?,
         ts: r.get(12)?,
         sidechain: r.get(13)?,
+        agent_id: r.get(14)?,
     })
 }
 
@@ -61,7 +64,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
-                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
                  FROM events e JOIN sources s ON s.id = e.source_id
                  WHERE e.id > ?1 ORDER BY e.id LIMIT ?2",
             )?
@@ -84,7 +87,7 @@ impl Store {
             .conn
             .prepare(
                 "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
-                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
                  FROM events e JOIN sources s ON s.id = e.source_id
                  WHERE e.session_id = ?1 AND e.id < ?2 ORDER BY e.id DESC LIMIT ?3",
             )?
@@ -92,6 +95,37 @@ impl Store {
             .collect::<Result<_, _>>()?;
         rows.reverse();
         Ok(rows)
+    }
+
+    /// Tool calls and results for diagnosis, oldest first. `session` matches
+    /// an exact session id or a prefix; `project` matches a working directory
+    /// at or below it (a plain prefix test, so no pattern characters); events
+    /// older than `since_ms` are skipped. Capped at `limit` rows.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn tool_events(
+        &self,
+        session: Option<&str>,
+        project: Option<&str>,
+        since_ms: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<EventRow>, StoreError> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT e.id, s.path, e.harness, e.session_id, e.message_uuid, e.line, e.cwd,
+                        e.kind, e.tool_name, e.tool_id, e.is_error, e.text, e.ts, e.sidechain, e.agent_id
+                 FROM events e JOIN sources s ON s.id = e.source_id
+                 WHERE e.kind IN ('tool_call', 'tool_result')
+                   AND (?1 IS NULL OR substr(e.session_id, 1, length(?1)) = ?1)
+                   AND (?2 IS NULL OR e.cwd = ?2
+                        OR substr(e.cwd, 1, length(?2) + 1) = ?2 || '/')
+                   AND (?3 IS NULL OR e.ts >= ?3)
+                 ORDER BY e.id LIMIT ?4",
+            )?
+            .query_map(params![session, project, since_ms, limit], event_row)?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Every memory whose status is in `statuses`, oldest first, with
@@ -151,6 +185,69 @@ impl Store {
         Ok(())
     }
 
+    /// `(last_event_id, prompt_version)` of the LLM extractor; `(0, 0)` before its first run.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn llm_checkpoint(&self) -> Result<(i64, u32), StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT last_event_id, prompt_version FROM llm_extract_state WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or((0, 0)))
+    }
+
+    /// Records LLM extraction progress (written after each chunk, so a failed run resumes).
+    ///
+    /// # Errors
+    /// `Invalid` on a negative id; `Sqlite` on failure.
+    pub fn set_llm_checkpoint(&mut self, last_id: i64, version: u32) -> Result<(), StoreError> {
+        if last_id < 0 {
+            return Err(StoreError::Invalid("last_event_id must be >= 0".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO llm_extract_state (id, last_event_id, prompt_version)
+             VALUES (1, ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET
+                 last_event_id = excluded.last_event_id,
+                 prompt_version = excluded.prompt_version",
+            params![last_id, version],
+        )?;
+        Ok(())
+    }
+
+    /// Marks every provenance row of a memory as made by `extractor` (e.g. `llm`),
+    /// so `why` can say so and a rules rebuild leaves it alone.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn tag_extractor(&mut self, uid: &str, extractor: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE provenance SET extractor = ?2
+             WHERE memory_id = (SELECT id FROM memories WHERE uid = ?1)",
+            params![uid, extractor],
+        )?;
+        Ok(())
+    }
+
+    /// `llm` when any provenance row of the memory was made by the LLM
+    /// extractor, else `rules`.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure.
+    pub fn memory_extractor(&self, uid: &str) -> Result<String, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(p.extractor), 'rules') FROM provenance p
+                 JOIN memories m ON m.id = p.memory_id WHERE m.uid = ?1 AND p.extractor = 'llm'",
+            [uid],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Archives live memories whose provenance rows are ALL `backfill`
     /// (reversible: nothing is deleted). Memories with any other origin, or
     /// none, are untouched. Returns how many were archived.
@@ -167,7 +264,7 @@ impl Store {
              WHERE status IN ('active', 'needs_reverify')
                AND EXISTS (SELECT 1 FROM provenance p WHERE p.memory_id = memories.id)
                AND NOT EXISTS (SELECT 1 FROM provenance p
-                               WHERE p.memory_id = memories.id AND p.origin <> 'backfill')",
+                               WHERE p.memory_id = memories.id AND (p.origin <> 'backfill' OR p.extractor <> 'rules'))",
             [now],
         )?;
         tx.commit()?;
@@ -199,6 +296,10 @@ mod tests {
             tool_id: Some("t1".into()),
             is_error: true,
             text: text.into(),
+            agent_id: None,
+            model: None,
+            usage: None,
+            msg_id: None,
         }
     }
 
@@ -332,6 +433,21 @@ mod tests {
         assert_eq!(s.extract_checkpoint().unwrap(), (9, 2));
         assert!(matches!(
             s.set_extract_checkpoint(-1, 1),
+            Err(StoreError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn llm_checkpoint_is_independent_of_the_rules_checkpoint() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.llm_checkpoint().unwrap(), (0, 0));
+        s.set_extract_checkpoint(50, 3).unwrap();
+        s.set_llm_checkpoint(7, 1).unwrap();
+        s.set_llm_checkpoint(9, 1).unwrap();
+        assert_eq!(s.llm_checkpoint().unwrap(), (9, 1));
+        assert_eq!(s.extract_checkpoint().unwrap(), (50, 3));
+        assert!(matches!(
+            s.set_llm_checkpoint(-1, 1),
             Err(StoreError::Invalid(_))
         ));
     }

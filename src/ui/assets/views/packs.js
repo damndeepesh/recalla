@@ -25,7 +25,9 @@ import {
 
 const VIA = [
   ["", "Any trigger"],
-  ["hook", VIA_LABEL.hook],
+  ["session-start", VIA_LABEL["session-start"]],
+  ["file-recall", VIA_LABEL["file-recall"]],
+  ["hook", "Hook (older)"],
   ["mcp", VIA_LABEL.mcp],
   ["cli", VIA_LABEL.cli],
 ];

@@ -83,6 +83,7 @@ str_enum! {
         Backfill => "backfill",
         Capture => "capture",
         Remember => "remember",
+        Team => "team",
     }
 }
 
@@ -198,6 +199,9 @@ pub struct Anchor {
     pub lang: Option<String>,
     pub content_hash: Option<String>,
     pub git_commit: Option<String>,
+    /// Path-only anchors: a sample of the file's line hashes (see
+    /// `anchor::lines`). Local to this database: never mirrored or shared.
+    pub lines: Option<String>,
 }
 
 impl Anchor {
@@ -209,6 +213,7 @@ impl Anchor {
             lang: None,
             content_hash: None,
             git_commit: None,
+            lines: None,
         }
     }
 }

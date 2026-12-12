@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::router::{ApiError, ApiResult, Ctx, Params, Route};
 use super::security::sanitize;
 use super::server::{Method, Request, Response};
+use crate::diagnose;
 use crate::model::{Kind, Status};
 use crate::paths;
 use crate::store::{
@@ -46,6 +47,10 @@ pub fn routes() -> Vec<Route> {
         get(
             "/api/sessions/{harness}/{session_id}/events",
             session_events,
+        ),
+        get(
+            "/api/sessions/{harness}/{session_id}/agents",
+            session_agents,
         ),
         get("/api/events/{id}/text", event_text),
         get("/api/memories", memories),
@@ -238,6 +243,8 @@ pub(super) fn memory_row_json(m: &MemoryRow) -> Value {
         "anchor_count": m.anchor_count,
         "stale_reason": m.stale_reason,
         "first_source": m.first_source.as_ref().map(source_json),
+        "origin": if m.team_author.is_some() { "team" } else { "local" },
+        "team_author": m.team_author,
     })
 }
 
@@ -350,11 +357,100 @@ fn session_detail(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
     let d = read_store(ctx)?
         .ui_session_detail(harness, id)?
         .ok_or(ApiError::NotFound)?;
+    let store = read_store(ctx)?;
+    let opts = diagnose::Options {
+        session: Some(id.to_owned()),
+        ..diagnose::Options::default()
+    };
+    let findings = diagnose::run(&store, &opts, 0)?;
     ok(&json!({
         "session": session_json(&d.session),
         "memories": d.memories.iter().map(memory_brief_json).collect::<Vec<_>>(),
         "injections": d.injections.iter().map(injection_brief_json).collect::<Vec<_>>(),
+        "findings": findings
+            .iter()
+            .filter(|f| f.harness == harness)
+            .map(finding_json)
+            .collect::<Vec<_>>(),
     }))
+}
+
+/// The session's agent tree, depth-first (the main agent has a null `id`), and
+/// its diagnose findings, and the context packs it received with their memories (`used` is true or null).
+fn session_agents(ctx: &Ctx, _: &Request, p: &Params) -> ApiResult {
+    let (harness, id) = (path_param(p, "harness")?, path_param(p, "session_id")?);
+    let store = read_store(ctx)?;
+    store
+        .ui_session_detail(harness, id)?
+        .ok_or(ApiError::NotFound)?;
+    let opts = diagnose::Options {
+        session: Some(id.to_owned()),
+        ..diagnose::Options::default()
+    };
+    let findings = diagnose::run(&store, &opts, 0)?;
+    let agents: Vec<Value> = store
+        .agent_tree(id)?
+        .iter()
+        .map(|n| {
+            let t = &n.trace;
+            json!({
+                "id": t.agent_id.as_deref().map(sanitize),
+                "parent": n.parent.as_deref().map(sanitize),
+                "depth": n.depth,
+                "model": n.model.as_deref().map(sanitize),
+                "events": t.events,
+                "tool_calls": t.tool_calls,
+                "errors": t.errors,
+                "input_tokens": t.input_tokens,
+                "output_tokens": t.output_tokens,
+                "cache_read_tokens": t.cache_read_tokens,
+                "cache_creation_tokens": t.cache_creation_tokens,
+                "first_ts": t.first_ts,
+                "last_ts": t.last_ts,
+                "duration_ms": t.first_ts.zip(t.last_ts).map(|(a, b)| b - a),
+                "findings": findings
+                    .iter()
+                    .filter(|f| f.harness == harness && f.agent_id == t.agent_id)
+                    .map(finding_json)
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let injections: Vec<Value> = store
+        .session_injections(id)?
+        .iter()
+        .map(|i| {
+            json!({
+                "id": i.id,
+                "at": i.at,
+                "via": i.via,
+                "est_tokens": i.est_tokens,
+                "candidate_count": i.candidate_count,
+                "candidate_tokens": i.candidate_tokens,
+                "by_window": i.by_window,
+                "memories": i.memories.iter().map(|m| json!({
+                    "uid": sanitize(&m.uid),
+                    "kind": m.kind.as_str(),
+                    "text": sanitize(&m.text),
+                    "used": m.used,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    ok(&json!({ "agents": agents, "injections": injections }))
+}
+
+/// A diagnose finding for the dashboard; log-derived text is sanitized.
+fn finding_json(f: &diagnose::Finding) -> Value {
+    json!({
+        "kind": f.kind.as_str(),
+        "count": f.count,
+        "signature": sanitize(&f.signature),
+        "sample": sanitize(&f.sample),
+        "first_line": f.first_line,
+        "last_line": f.last_line,
+        "resolved": f.resolved,
+    })
 }
 
 fn session_events(ctx: &Ctx, req: &Request, p: &Params) -> ApiResult {

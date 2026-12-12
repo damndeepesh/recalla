@@ -2,6 +2,7 @@
 //! `extract(&EventCtx, project: Option<&str>) -> Vec<Candidate>`, where
 //! `project` is the resolved project key of the event's cwd.
 
+pub mod answered;
 pub mod decision;
 pub mod fact;
 pub mod gotcha;

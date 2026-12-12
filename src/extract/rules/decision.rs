@@ -7,6 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::{anchors_in, decoded};
+use crate::extract::quality;
 use crate::extract::scope::project_scope;
 use crate::extract::text::{is_question, is_quoted, sentences, strip_code};
 use crate::extract::{Candidate, EventCtx};
@@ -57,18 +58,44 @@ pub fn extract(ctx: &EventCtx<'_>, project: Option<&str>) -> Vec<Candidate> {
 
 fn spoken(ctx: &EventCtx<'_>, project: Option<&str>, confidence: f32) -> Vec<Candidate> {
     let clean = strip_code(&ctx.event.text);
-    sentences(&clean)
-        .into_iter()
-        .filter(|s| states_decision(s))
-        .map(|s| Candidate {
-            kind: Kind::Decision,
-            text: s.to_owned(),
-            confidence,
-            importance: IMPORTANCE,
-            scope: project_scope(project),
-            anchors: anchors_in(s),
+    let all = sentences(&clean);
+    all.iter()
+        .enumerate()
+        .filter(|(_, s)| states_decision(s))
+        .map(|(i, s)| {
+            let text = with_reason(s, all.get(i + 1).copied());
+            Candidate {
+                kind: Kind::Decision,
+                anchors: anchors_in(&text),
+                text,
+                confidence,
+                importance: IMPORTANCE,
+                scope: project_scope(project),
+            }
         })
         .collect()
+}
+
+/// Longest reason sentence folded into a decision.
+const MAX_REASON_CHARS: usize = 200;
+
+/// A decision followed by "Because ..." keeps its reason. Without one the
+/// pack shows a choice and no why.
+fn with_reason(decision: &str, next: Option<&str>) -> String {
+    match next {
+        Some(n)
+            if quality::is_reason_opener(n)
+                && !has_reason_already(decision)
+                && n.chars().count() <= MAX_REASON_CHARS =>
+        {
+            format!("{decision} {n}")
+        }
+        _ => decision.to_owned(),
+    }
+}
+
+fn has_reason_already(decision: &str) -> bool {
+    quality::has_reason(decision)
 }
 
 /// A decision needs substance: at least this many words.

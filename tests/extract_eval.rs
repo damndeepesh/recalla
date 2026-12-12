@@ -177,6 +177,26 @@ fn imperative_prompts_are_extracted_exactly() {
     assert!(!by_kind.is_empty());
 }
 
+/// Noise shapes from real dogfooding yield nothing; decisions keep their reason.
+#[test]
+fn quality_gate_drops_noise_and_keeps_rationale() {
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string("tests/fixtures/extract/quality.json").unwrap())
+            .unwrap();
+    let sessions = doc["sessions"].as_array().unwrap().clone();
+    let env = Env::new();
+    for s in &sessions {
+        env.write_session(s);
+    }
+    env.backfill();
+    let by_kind = score(&sessions, &env.active());
+    for (kind, t) in &by_kind {
+        println!("{kind:<12} tp {} fp {} fn {}", t.tp, t.fp, t.fn_);
+        assert_eq!((t.fp, t.fn_), (0, 0), "{kind}");
+    }
+    assert!(!by_kind.is_empty());
+}
+
 fn rust_cli(sessions: &[Value]) -> &Value {
     sessions.iter().find(|s| s["id"] == "rust-cli").unwrap()
 }
@@ -279,6 +299,12 @@ fn rebuild_archives_and_re_extracts_the_same_set() {
         t
     };
     let before = texts(&env.active());
+    let counts = |ms: &[Memory]| {
+        let mut c: Vec<_> = ms.iter().map(|m| (m.text.clone(), m.seen_count)).collect();
+        c.sort();
+        c
+    };
+    let seen_before = counts(&env.active());
 
     let rebuilt = env.extract(true);
     assert!(rebuilt.restarted);
@@ -286,6 +312,8 @@ fn rebuild_archives_and_re_extracts_the_same_set() {
     assert_eq!(rebuilt.memories_archived_for_rebuild, before.len() as u64);
     assert_eq!(rebuilt.new_total(), 0);
     assert_eq!(texts(&env.active()), before);
+    // Replaying history is not a new sighting: counts do not inflate.
+    assert_eq!(counts(&env.active()), seen_before);
     // Nothing was lost along the way: still no archived leftovers.
     assert!(
         env.store()

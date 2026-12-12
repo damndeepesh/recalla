@@ -454,6 +454,43 @@ fn stats_on_a_fresh_ledger_is_empty_not_an_error() {
 }
 
 #[test]
+fn share_and_unshare_roundtrip_and_reject_private_kinds() {
+    let env = backfilled();
+    let shareable = |m: &Memory| {
+        m.scope != Scope::Global
+            && matches!(
+                m.kind.as_str(),
+                "decision" | "fact" | "procedure" | "gotcha"
+            )
+    };
+    let mem = env
+        .active()
+        .into_iter()
+        .find(shareable)
+        .expect("a shareable memory");
+    let id = &mem.uid[..8];
+    if let Some(bad) = env.active().into_iter().find(|m| !shareable(m)) {
+        let (code, _, err) = env.cli(&["share", &bad.uid[..8]]);
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("can't be shared"), "{err}");
+    }
+    let (code, out, err) = env.cli(&["share", id]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("Shared") && out.contains("recalla unshare"),
+        "{out}"
+    );
+    assert!(env.store().shared_at(&mem.uid).unwrap().is_some());
+    let (code, out, _) = env.cli(&["unshare", id]);
+    assert_eq!(code, 0);
+    assert!(out.contains("Unshared"), "{out}");
+    assert_eq!(env.store().shared_at(&mem.uid).unwrap(), None);
+    let (code, _, err) = env.cli(&["share", "deadbeef"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("no memory matches"), "{err}");
+}
+
+#[test]
 fn forget_archives_is_idempotent_and_confirm_undoes_it() {
     let env = backfilled();
     let mem = env

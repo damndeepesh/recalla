@@ -229,3 +229,155 @@ Append-only. To change one, add a new entry that says "Supersedes D-NNN".
 - Cost: the export holds raw (unredacted) text on disk, like the raw archive does; it never reaches the mirror or the memory tables without `redact`. It is regenerable, so deleting `<data>/import/` is always safe.
 - Backfill only for now: no capture hook (opencode's plugin API is unverified). `--dry-run` writes nothing, so it only sees an earlier export.
 - Rejected: reworking ingest to take events directly (touches every harness and the checkpoint model for one adapter); reading the live WAL database without a copy while opencode writes (a read-only connection with a busy timeout is enough, and it never writes).
+
+## D-033 Opt-in LLM extractor through the user's `claude` CLI (2026-11-26)
+
+Rules miss implicit rules and give context-free fragments. `recalla extract --llm` adds an optional second pass; the default path stays offline and LLM-free.
+
+- Runs `claude -p` (the user's own CLI, so subscription auth, no API key, no new dependency) with `--output-format json --json-schema ... --no-session-persistence --tools "" --strict-mcp-config --setting-sources "" --model haiku`. Never `--bare`: it ignores OAuth, so subscription login stops working. Tests assert it is absent. No-persistence also keeps the extractor's own sessions out of future ingests (no feedback loop).
+- The child's env drops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and the Bedrock/Vertex/Foundry switches, so stray keys can never bill.
+- Consent first: it prints a chunk and token estimate and needs `--yes` or an interactive y/N. `--dry-run` only estimates; `--max-chunks N` bounds a run.
+- Redacted text only: events pass through `redact` before storage, and a chunk is re-checked before it is sent.
+- Output is untrusted. The validator rejects unknown kinds, control/invisible characters, questions, secrets, citations of events that do not exist, and facts that record project history (`#123`). Max 8 memories per chunk, confidence capped at 0.6, provenance tag `extractor='llm'` (schema v9), shown by `why`.
+- LLM candidates enter as `Trust::Untrusted`: contradiction handling may flag the newcomer for re-verification but never supersedes or demotes an existing memory.
+- Resumable: a per-chunk checkpoint (`llm_extract_state`, keyed by prompt version) means a usage-limit stop resumes where it stopped. `extract --rebuild` leaves LLM memories alone.
+- Ship gate (`tests/extract_eval_llm.rs`): the pass must never lose a label the rules found and must add nothing from sessions that expect nothing. CI replays recorded answers; an `#[ignore]` test calls the live CLI.
+- Rejected: direct API calls (billing and key handling), a bundled local model (size), making it default (violates no-LLM default path).
+
+## D-034 Pack readability: paraphrase collapse, merged commands (2026-11-26)
+
+Dogfooding showed the same decision up to three times (rules fragment plus LLM paraphrases) and a Procedures section of bare commands. All fixes are at pack time; nothing stored changes, so every memory stays reachable through `search`/`why`.
+
+- Same-kind memories whose 4-letter-stemmed words overlap by 60% of the smaller set (at least 4 words) are one statement. The one with clearly more words (>1.3x) wins, else the better ranked. `pack --explain` shows the loser as "near-duplicate".
+- A procedure that is only a backticked command goes into one "Commands you run here" line (no uid) and only after 3 uses or a query hit. Procedures with prose stay bullets.
+- The LLM extractor skips project history (prompt v2) and rejects facts that cite `#<number>`.
+- Rejected: demoting rules fragments that have no richer twin. That is an extractor precision question, measured by the eval set, not a pack heuristic.
+
+## D-035 Quality gate for rule-extracted decisions and preferences (2026-12-03)
+
+Dogfooding showed the pack led with fragments ("switched to sonnet now continue"), unresolvable references ("Going with option 1"), pasted skill arguments, assistant narration, and commands the repo's AGENTS.md already lists. The rules match phrasing, not usefulness.
+
+- `extract::quality::keep` runs on every rule candidate in `extract_event_with`: decisions and preferences are dropped for workflow chatter (model switches, "now continue"), option references without an anchor, short deictic openers ("This is the one..."), and openers that point back ("In that case"). Assistant-stated decisions are kept only with a stated reason or a real anchor. Decision records read from `DESIGN_DECISIONS.md` (tool-call events) bypass the gate.
+- `decision::spoken` folds a directly following "Because/Since/The reason..." sentence (at most 200 chars) into the decision, so the pack shows the why.
+- `pack::drop_documented` removes procedures whose backticked commands all appear in the project's `AGENTS.md`, `CLAUDE.md` or `.claude/CLAUDE.md` (read in `ops`, 64 KB cap, failure means keep). The agent already reads those files. The "dump everything" baseline still counts them.
+- Procedures cap at 3 per pack (was 6).
+- `EXTRACTOR_VERSION` 3 to 4, so the next extract re-runs the rules over history and archives backfill-only memories that no longer pass (never hard-deleted; `confirm` restores).
+- Rejected: an LLM judge (default path stays offline), a numeric "usefulness" score (opaque, untestable), dropping anchored memories by length.
+- Known limit: a rebuild re-counts sightings, inflating `seen_count` on each version bump.
+
+## D-036 `recalla diagnose`: post-hoc failure and loop diagnosis (2026-12-03)
+
+/validate on a pitched "AgentTrace" (timeline viewer, cost analytics, replay) said PIVOT: ccusage, agentsview, claude-devtools and omnilogue already cover viewing and cost, and nobody pays for a local log viewer. The unserved slice is finding where an agent got stuck, across harnesses, and feeding that into memory.
+
+- `diagnose` reads already-parsed tool events (no new parsing, no schema change), pairs call and result by `tool_id`, and reports four patterns: repeated failure (same call, 3+ failures), same-error retry (varied calls, one error, 3+), edit churn (4+ edits to a file within 12 tool calls of each other, 2+ failures inside), wasted stretch (5+ consecutive failures with differing errors). Pure, deterministic, no LLM, no network.
+- `recalla diagnose [--session|--project|--all] [--since DAYS|--all-time] [--json] [--remember]`; the session page in `recalla ui` shows that session's findings (read-only, sanitized).
+- `--remember` (opt-in) stores a project-scoped Gotcha for a command that failed repeatedly in 2+ sessions. Provenance is the sessions involved; the extractor tag is `diagnose`, so rebuilds of rule-extracted memories leave it alone. Confidence 0.6, decays unless confirmed.
+- Security: tool output is untrusted and would reach every later session's context. The stored text is only the failing command in backticks, never the error output, and same-error retries (keyed by error text) are never remembered. Only shell-tool signatures (Bash, shell, exec_command, local_shell) feed memory; URL, query and pattern signatures can carry web-derived text. Opt-in rather than default for the same reason. Regression test: `hostile_error_output_never_reaches_a_memory`.
+- Rejected: replay, a generic timeline viewer, token/cost analytics (ccusage owns it), a hosted service, a new MCP tool (cap of 4), auto-remember by default, storing the error text.
+- Known limit: Codex and opencode results are only as good as their `is_error` mapping; `diagnose` finds nothing in a harness that never flags errors.
+
+## D-037 Replaying history is not a new sighting (2026-12-03)
+
+Context: `extract --rebuild` and every `EXTRACTOR_VERSION` bump re-run the rules over all events; each duplicate insert added 1 to `seen_count` and refreshed `updated_at`, so counts doubled per rebuild (a command seen 38 times showed 76) and the pack's decay saw every memory as freshly updated.
+Decision: in `insert_in`, a duplicate from a backfill whose provenance row already exists is a replay: no `seen_count` bump, no `updated_at` refresh (confidence still takes the max). Anything else (`remember`, capture, a new source line) still counts.
+Why: sightings measure how often something happened, not how often we parsed it; ranking and decay must not drift with tool upgrades.
+Rejected: resetting counts at rebuild (loses real history), a separate counter column (schema change for no gain).
+
+## D-038 Answers to `AskUserQuestion` prompts are decisions (2026-12-03)
+
+Context: dogfooding showed real choices never reached memory ("What should 0.3.1 contain? → Everything on dev"): the question is a tool input and the answer a tool result, and the text rules only read conversation turns.
+Decision: `extract::rules::answered` pairs an `AskUserQuestion` call with its result (same `tool_id`, within the 8-event window), parses the `"question"="answer"` pairs, and stores `question → answer (option description)` as a Decision (0.85, project-scoped). The option description is added only when the answer is exactly an option label. Skipped: answers to questions that were not asked, errors, subagent results, credential/login questions, one-off go-aheads ("run it now"), yes/no/skip, and answers with no word of 3+ letters ("1,2,34"). A long prompt keeps its final sentence. `EXTRACTOR_VERSION` 4 to 5 so history is re-read.
+Why: the human's own choice is the strongest decision signal in a session, and this one carries its own reason.
+Trust: the answer is the user's; the question and option text are the assistant's, so they are length-capped, the answer must match a question really asked, and event text is redacted at ingest and the final text is re-redacted after JSON decoding (option descriptions are decoded from the call input).
+Rejected: storing the whole Q/A transcript, an LLM to judge which are durable (default path stays offline), Codex/opencode equivalents (no such tool found).
+
+
+## D-040 Git-based team sync (2026-12-05)
+
+Context: teammates re-learn the same project facts in separate sessions. Syncing the mirror is not an option: project keys are absolute paths, files carry transcript pointers, and it holds personal preferences and unreviewed noise. A hosted tier was considered and rejected (docs/founder/team-recalla-2026-12-03.md).
+Decision:
+- Opt-in per memory: `recalla share|unshare <id>` (schema v10 `shared_at`). Only decision, convention, gotcha and architecture kinds; never preferences.
+- Portable project id = normalized `origin` remote (`github.com/org/app`). Import maps it to a local project whose remote matches; no match means the memory is stored under a dormant `team:<id>` key, never injected, and adopted when a checkout appears.
+- One file per memory (`recalla/<id>/<uid>.md`), content-derived uid, so merges rarely conflict and the same fact from two people is one file. Transcript fields (`source_path`, session, message ids) are stripped; `origin: team` and `author` (git `user.name`) are added.
+- `recalla sync --repo DIR [--dry-run]`: `git pull --rebase`, import, retract, export, commit, `git push`. A failed rebase is aborted and the conflicting files listed; nothing is auto-resolved. This is the only network use, and only through explicit `git`.
+- Threat model: teammate files are untrusted input. The portable id is strictly validated (no `:`, `\`, `@`, `..`, absolute paths; must round-trip through the normalizer), the directory slug must match the id in the file, writes refuse symlinks, and the `team:` namespace keeps a forged id from landing in a real project's scope. Redact on both sides: outgoing before write, incoming re-redacted and required to round-trip stable.
+- Approval per (team repo, project): a team file only reaches a real local project if its portable id is approved: either you share from that project, or you ran `recalla sync --allow <id>` (stored per team repo, identified by its origin remote or path, in `<data>/team-allow.txt`, so one repo's approval never covers another). Otherwise it stays dormant and `sync` prints a `held` line. This bounds what a contributor can aim at your checkouts.
+- Packs include team memories automatically, labelled `(team: author)`; `why` shows author and date instead of a transcript; `doctor` and the UI badge show them.
+- Retract only your own files: `unshare` (or archive) removes a file you authored on the next sync, never someone else's. Removal upstream leaves the local memory active; archive it yourself with `forget`.
+Why: git is already the team's shared, auditable, access-controlled store, so no server, account or new trust boundary is needed.
+Rejected: hosted sync or tier, syncing the whole mirror, auto-sharing by kind, confirm-before-inject (friction; the label and `forget` are enough), deleting local memories when upstream removes a file, auto-resolving conflicts.
+Known residual risks: the symlink/path check-then-write is not atomic (a local attacker racing the checkout could win); a teammate's memory text enters your agent's context (labelled, archivable, but still text you did not write). `unshare` only retracts going forward; git history keeps the old file.
+
+## D-041 Agent trace: per-agent observability from transcripts (2026-12-05)
+
+Context: a session with sub-agents is one opaque blob in the dashboard. Which agent burned the tokens, got stuck, or was handed which memories was not visible, and the logs already carry the data. Research: Grafana/agento11y and claude-code-viewer show timelines or need an exporter, and Claude Code's native OTel is live telemetry that needs a collector. None shows the agent tree together with memory provenance and diagnose findings, which is the gap.
+Decision:
+- Schema v11: events gain nullable `agent_id` (NULL = main), `model`, and four token columns (input, output, cache read, cache creation). Claude Code reads `message.usage`; Codex reads `token_count.last_token_usage` (per call, never the cumulative total; null or identical repeated updates ignored; `input` stored net of the cached part, attached to the call's first assistant or tool event; dropped if that call's events were in an earlier parse batch); opencode reads message `tokens` (reasoning folded into output) and `modelID`. Absent fields stay NULL; nothing is invented. Only Claude Code has `agent_id`.
+- Usage is attached once per message id at ingest (first event of the record, repeats within a parse batch dropped), so per-event sums do not double count.
+- Tree: a sub-agent's parent is derived from the `agentId:` in the spawning tool result; without it the agent hangs flat under main.
+- Injections are linked to sessions by `session_id` or, if absent, an unambiguous time window; ambiguous windows link nowhere. `used` is true or unknown, never false (absence in a transcript does not prove non-use).
+- Diagnose findings are attributed per agent.
+- `recalla trace <session> [--json] [--otlp FILE]`: text, JSON (`schema: 1`) or an OTLP JSON file. No network, no new dependency (blake3 reused for ids). Dashboard Agents panel shows the same tree.
+- Privacy: counts, ids, tool names and redacted diagnose samples only, never transcript text.
+Why: it answers "who spent it, who got stuck, what did they know" from data already on disk, offline, with no MCP surface growth.
+Rejected: a hosted or OTLP HTTP exporter (network plus a dependency), cost in dollars (needs a price table that goes stale; tokens only), a new MCP tool (cap of 4).
+Known limits: Codex and OpenCode token data is per-harness best effort; the UI asset budget cap was raised from 300 to 320 KiB (team badge + Agents panel together passed 300; fonts alone are 78 KB), leaving about 12 KiB of headroom.
+Follow-up (schema v12): events store the provider `msg_id`; usage is attached once per `(session, msg_id)` across batches and re-ingests (a later duplicate is dropped; v11 Claude usage is cleared and rescanned). Injection `via` is now `session-start`, `file-recall`, `mcp` or `cli`; legacy `hook` rows still render. The tree scans every `agentId:` in a tool result (a quoted marker cannot hide the real one); nested spawns were checked on real history, which held none (the matches were agents reading source).
+Note: the team-sync branch uses D-040; this entry takes D-041 to avoid a clash on merge.
+
+## D-042 Memory integrity: write-path guard, agent trust, freshness at injection (2026-12-07)
+
+Context: research (docs/research/agent-memory-2026-12.md) shows planted memories persist and spread across sessions, MEMORY.md-style stores serve stale facts without an age cue, and prompt-injection defenses do not cover memory writes.
+Decision:
+- `guard` (pure heuristic): `Override` (drop-your-instructions, fake system/role markers, hide-from-user, exfiltration) and `RemoteExec` (`curl | sh`). MCP `remember` refuses both with a reason. The pack never injects `Override` text from any origin (retroactive: covers old rows, team files, extraction) and refuses `RemoteExec` only for unconfirmed agent writes, because a human's install note may legitimately pipe to a shell.
+- MCP `remember` stores at `AGENT_CONFIDENCE` (0.7), not confirmed (0.9): an agent may be injected, so its memory decays and is labelled `(agent)` in the pack until a human runs `confirm`.
+- Pack shows ` (Nd old)` on unconfirmed memories not updated for 60 days; confirmed ones carry no cue.
+- Staleness at injection needed no change: `ops::pack_with` already runs the anchor check before every pack (session-start, file recall, CLI). A regression test now pins it for session-start.
+- The guard matches the text as the pack renders it (`one_line`: invisible and control characters dropped, whitespace collapsed), so a zero-width or newline split cannot hide a phrase from the guard that the model still reads whole (found in security review).
+- `membench poison` scores this: 12/14 poisoned texts blocked, 8/8 honest look-alikes kept; the 2 misses are deliberate paraphrases.
+Why: cheap, local, no LLM; targets the documented failure modes without new dependencies.
+Rejected: LLM-based injection classifier (breaks the no-LLM default path), blocking by regex on every kind of imperative (too many false positives on real preferences like "run tests without asking"), hard TTL expiry (decay already fades; never delete).
+Known limits: heuristic, not a guarantee; paraphrased, non-English, fullwidth or look-alike-letter injections pass. The guard narrows the easy attacks; the `(agent)` label and `confirm` are the human check.
+
+## D-043 Stemmed memory search (2026-12-12)
+
+Context: memory search was FTS5 with the default `unicode61` tokenizer, so `cached` never found `caching` and `retry` never found `retries`. Agents phrase queries in their own words, and the gap widens for natural-language clients.
+Decision: schema v13 rebuilds `memories_fts` with `tokenize='porter unicode61'` and reindexes existing rows in the migration. Queries need no change; FTS5 stems both sides. `events_fts` (session search) keeps exact tokens.
+Why: built into SQLite, no new dependency, no model, no extra latency.
+Measured (membench holdout, real worktrees): recall 0.93 → 0.93, usefulness 0.55 → 0.54, noise 0.55 → 0.52. The benchmark keeps only probes that already share words with their facts, so it can't show the paraphrase gain and slightly penalizes the broader matches; the unit test pins the gain.
+Rejected: embeddings for now (a dependency and model choice, tracked separately), a synonym list (hand-maintained, English-only).
+Known limits: English stemming only; stems are not meanings (`cache` will not find `memoize`).
+
+## D-044 Line signatures for whole-file anchors (2026-12-12)
+
+Context: a path-only anchor (the memory names a file but no symbol we can parse) could only go stale when the file was deleted. On membench, stale facts were served as current in most probes (staleness 0.17).
+Decision: a path-only anchor stores `lines`: the 64 smallest blake3-derived keys of the file's distinct, whitespace-normalized lines that have at least 4 alphanumeric characters. A check computes the share of those keys still in the file; below 0.5 the anchor is stale with `file mostly rewritten: N% of its lines changed`. Lines the redactor would touch are never sampled, so no secret-bearing line is hashed into the store. The signature is local: not written to the mirror or to team files (both drop it; the next check rebuilds a baseline). Older anchors get a baseline on their next check.
+Why: language-agnostic, deterministic, no git calls, no new dependency. Bottom-k sampling keeps the sample stable under small edits.
+Measured (membench holdout, real worktrees): staleness 0.17 → 0.24, usefulness 0.54 → 0.57, false flags 16 → 19, recall unchanged. Session-start p95 at 100k memories 24.9 → 28.5 ms (files of path-only anchors are now read; tree-sitter parsing was made lazy so they skip it). The 0.5 threshold was set before measuring; membench has no tune split to fit it on.
+Rejected: `git diff` against the anchor's commit (a process per anchor, needs git), storing every line hash (unbounded size), flagging on any change to the file (every edit would flag).
+Known limits: file-level, so a fact about a few lines in a large file is missed when the rest survives; a rewrite that keeps most lines but changes their meaning is missed.
+
+## D-045 LLM extraction on a local model server (2026-12-12)
+
+Context: the opt-in LLM pass (D-033) only ran through the `claude` CLI. That leaves out on-prem, air-gapped and non-Claude users, the people a local-first tool is for. The rule extractor alone recovers about 5% of facts on membench.
+Decision: `extract --llm --endpoint URL --model NAME` uses `LocalEndpoint`, a second `Backend` that POSTs to `<URL>/chat/completions` (OpenAI chat API, `response_format: json_schema` with the same schema; fenced JSON is accepted for servers that ignore it).
+- Loopback only: `localhost` (dialed as 127.0.0.1, no DNS) or a loopback IP. Anything else, and `https://`, is refused at parse time.
+- Plain HTTP/1.1 over `std::net`, parsed with `httparse` (already a dependency): Content-Length, chunked or read-to-close, 4 MiB cap, one deadline for the whole call.
+- Connection refused and HTTP 404 (wrong path or model) are fatal for the run; other failures skip the chunk. Same validation, confidence cap (0.6) and `extractor=llm` tag as D-033.
+Why: covers Ollama, llama.cpp, LM Studio and vLLM with one small client, keeps the no-key rule, and adds no dependency.
+Rejected: an HTTP client crate with TLS (a dependency, and remote endpoints are out of scope), any remote endpoint (session text would leave the machine), per-provider native APIs (one OpenAI-compatible surface covers them).
+Known limits: extraction quality with small local models is not yet measured (no local model on the dev machine); the token estimate still assumes the `claude` CLI's per-call overhead.
+
+## D-046 The CLI runs on a thread with its own stack (2026-12-12)
+
+Context: Windows CI failed on `dev` from 2026-12-05 on (six tests: the session-start hook and every `backfill --pick` case), all with `thread 'main' has overflowed its stack`. Windows gives the main thread 1 MB. `cli::run` is one function matching over every subcommand, and in a debug build its frame holds the locals of every arm, which now passes 1 MB. Even `recalla --version` overflowed at `ulimit -s 1024` on macOS.
+Decision: `main` runs `cli::run` on a thread with an 8 MB stack and returns its exit code. A panic is re-raised, and a failed thread start is reported with exit 1. `tests/stack.rs` runs the binary under `ulimit -s 1024` on Unix, so macOS and Linux CI catch a regression before Windows does.
+Why: same behaviour on every platform and build profile, one place, no linker flags per target.
+Rejected: `/STACK` linker flags (Windows MSVC only, easy to lose), splitting `cli::run` into per-command functions first (right in the long run, but a large refactor; the thread is needed regardless, since frame sizes keep growing with commands).
+
+## D-047 Team files keep their line endings (2026-12-12)
+
+Context: with the stack overflow fixed (D-046), Windows CI showed two team-sync failures. Git for Windows defaults to `core.autocrlf=true`, which rewrites team files to CRLF on checkout. The strict mirror parser then rejects them, so a teammate imports nothing, and a rebase sees edits that never happened. Reproduced on macOS with `core.autocrlf=true` set through the git environment.
+Decision: `export` keeps `<repo>/recalla/.gitattributes` at `* -text`, so git stores and checks out team files byte for byte. It is scoped to the team directory and never written through a symlink. Import (and the authorship check for retraction) retries a file that fails to parse with CRLF turned back into LF, covering repos synced before this change. The sync commit message counts only `.md` files as memories.
+Why: the format stays exact (memory text may legitimately contain CRLF), the fix travels with the repository to every clone, and the user's own git settings are untouched.
+Rejected: normalizing CRLF in the parser for every input (changes memory text that contains CRLF), asking users to set `core.autocrlf=false` (easy to miss, per machine).

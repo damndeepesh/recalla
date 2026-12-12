@@ -50,6 +50,10 @@ fn event(line: u64, kind: StoredKind, text: &str) -> StoredEvent {
         tool_id: None,
         is_error: false,
         text: text.into(),
+        agent_id: None,
+        model: None,
+        usage: None,
+        msg_id: None,
     }
 }
 
@@ -507,6 +511,7 @@ fn session_detail_events_and_event_text() {
     for field in ["uid", "kind", "text", "status"] {
         assert!(m.get(field).is_some());
     }
+    assert!(d["findings"].is_array(), "{d}");
     assert_eq!(d["injections"].as_array().unwrap().len(), 3);
     for field in ["id", "at", "est_tokens", "via", "session_id"] {
         assert!(d["injections"][0].get(field).is_some());
@@ -766,6 +771,92 @@ fn memory_detail_resolves_prefixes_and_reports_ambiguity() {
         (status, msg),
         (409, format!("id prefix {prefix} matches several memories"))
     );
+}
+
+#[test]
+fn session_agents_returns_the_tree() {
+    let (api, _, _) = Api::start();
+    {
+        let mut store = api.env.store();
+        let id = store.upsert_source("claude-code", "/s/tree.jsonl").unwrap();
+        let ev = |line, agent: Option<&str>, kind, text: &str| StoredEvent {
+            session_id: "tree-session".into(),
+            agent_id: agent.map(str::to_owned),
+            model: Some("m-x".into()),
+            ..event(line, kind, text)
+        };
+        let events = [
+            ev(1, None, StoredKind::UserText, "go"),
+            ev(2, None, StoredKind::ToolResult, "agentId: sub1"),
+            ev(3, Some("sub1"), StoredKind::ToolCall, "Read"),
+        ]
+        .into_iter()
+        .chain((0..3).flat_map(|i| {
+            let (tid, line) = (format!("b{i}"), 10 + i * 2);
+            let call = StoredEvent {
+                tool_name: Some("Bash".into()),
+                tool_id: Some(tid.clone()),
+                ..ev(
+                    line,
+                    Some("sub1"),
+                    StoredKind::ToolCall,
+                    r#"{"command":"make"}"#,
+                )
+            };
+            let res = StoredEvent {
+                tool_id: Some(tid),
+                is_error: true,
+                ..ev(
+                    line + 1,
+                    Some("sub1"),
+                    StoredKind::ToolResult,
+                    "Exit code 2\nerror: bad",
+                )
+            };
+            [call, res]
+        }))
+        .collect::<Vec<_>>();
+        let cp = Checkpoint {
+            identity: "i".into(),
+            tail_hash: "t".into(),
+            size: 10,
+            next_offset: 10,
+        };
+        store.ingest_batch(id, &events, &cp, None, false).unwrap();
+    }
+    let base = "/api/sessions/claude-code/tree-session/agents";
+    let d = api.ok(base);
+    let a = d["agents"].as_array().unwrap();
+    assert_eq!(a.len(), 2, "{d}");
+    assert!(a[0]["id"].is_null() && a[0]["depth"] == 0);
+    assert_eq!(
+        (a[1]["id"].as_str(), a[1]["depth"].as_u64()),
+        (Some("sub1"), Some(1))
+    );
+    assert_eq!(a[1]["tool_calls"], 4, "Read + 3 Bash");
+    assert_eq!(a[1]["parent"], Value::Null);
+    for f in [
+        "model",
+        "events",
+        "errors",
+        "input_tokens",
+        "duration_ms",
+        "first_ts",
+    ] {
+        assert!(a[1].get(f).is_some(), "{f}");
+    }
+    assert_eq!(a[0]["findings"], json!([]));
+    let f = a[1]["findings"].as_array().unwrap();
+    assert_eq!(f.len(), 1, "{d}");
+    assert_eq!(f[0]["kind"], "repeated_failure");
+    assert_eq!(
+        (f[0]["count"].as_u64(), f[0]["first_line"].as_u64()),
+        (Some(3), Some(10))
+    );
+    assert!(f[0]["sample"].is_string() && f[0].get("agent").is_none());
+    assert_eq!(d["injections"], json!([]));
+    assert_eq!(api.err("/api/sessions/claude-code/nope/agents").0, 404);
+    assert_eq!(api.get(&format!("{base}?x=1")).status, 200);
 }
 
 #[test]
@@ -1102,6 +1193,15 @@ fn startup_prepare_reports_upgrades_once() {
          DROP INDEX memories_updated; DROP INDEX memories_created;
          DROP INDEX memories_seen; DROP INDEX memories_confidence;
          DROP INDEX provenance_session;
+         DROP TABLE llm_extract_state; ALTER TABLE provenance DROP COLUMN extractor;
+         ALTER TABLE memories DROP COLUMN shared_at;
+         DROP INDEX events_agent; DROP INDEX events_msg; ALTER TABLE events DROP COLUMN msg_id;
+         ALTER TABLE events DROP COLUMN agent_id; ALTER TABLE events DROP COLUMN model;
+         ALTER TABLE events DROP COLUMN input_tokens;
+         ALTER TABLE events DROP COLUMN output_tokens;
+         ALTER TABLE events DROP COLUMN cache_read_tokens;
+         ALTER TABLE events DROP COLUMN cache_creation_tokens;
+         ALTER TABLE anchors DROP COLUMN lines;
          PRAGMA user_version = 7;",
     )
     .unwrap();
@@ -1815,4 +1915,53 @@ fn sync_failure_is_generic_and_the_slot_is_released() {
         "a failed job frees the slot"
     );
     wait_for_job(&api);
+}
+
+#[test]
+fn team_memories_expose_origin_and_author() {
+    let env = Env::new();
+    recalla::ui::prepare(&env.data, |_| {}).unwrap();
+    let new = NewMemory {
+        kind: Kind::Decision,
+        text: "Use sqlite for the index".into(),
+        scope: Scope::Project("team:github.com/org/app".into()),
+        confidence: 0.8,
+        importance: 2,
+    };
+    let prov = Provenance {
+        harness: Some("Alice <b>x</b>".into()),
+        ..Provenance::new(Origin::Team)
+    };
+    let mut store = env.store();
+    store.import_team(&new, &prov, 1_000, &[]).unwrap();
+    store
+        .insert(
+            &NewMemory {
+                text: "My own note".into(),
+                scope: Scope::Global,
+                ..new
+            },
+            &Provenance::new(Origin::Remember),
+        )
+        .unwrap();
+    drop(store);
+    let api = Api::serve(env, false);
+    let all = api.ok("/api/memories?limit=50");
+    let rows = items(&all);
+    let find = |text: &str| rows.iter().find(|m| m["text"] == text).unwrap().clone();
+    let team = find("Use sqlite for the index");
+    assert_eq!(team["origin"], "team");
+    assert_eq!(
+        team["team_author"], "Alice <b>x</b>",
+        "raw text; the UI escapes"
+    );
+    let own = find("My own note");
+    assert_eq!(
+        (own["origin"].as_str(), own["team_author"].clone()),
+        (Some("local"), Value::Null)
+    );
+    let uid = team["uid"].as_str().unwrap();
+    let detail = api.ok(&format!("/api/memories/{uid}"));
+    assert_eq!(detail["origin"], "team");
+    assert_eq!(detail["provenance"][0]["origin"], "team");
 }

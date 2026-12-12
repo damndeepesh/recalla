@@ -75,7 +75,8 @@ fn duplicate_across_reopen_merges() {
     s.insert(&memory("Use WAL"), &prov("s2", 7)).unwrap();
 
     let m = s.get(&uid).unwrap().unwrap();
-    assert_eq!(m.seen_count, 3);
+    // The replay of s2:7 is not a new sighting: one insert plus one real duplicate.
+    assert_eq!(m.seen_count, 2);
     assert_eq!(m.provenance.len(), 2);
     assert_eq!(hits(&s, "wal"), 1);
 }

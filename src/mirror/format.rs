@@ -487,6 +487,7 @@ pub fn parse(input: &str) -> Result<FullMemory, FormatError> {
             lang: f.string("lang")?,
             content_hash: f.string("content_hash")?,
             git_commit: f.string("git_commit")?,
+            lines: None,
         });
         stale.push(f.string("stale_reason")?);
         f.finish()?;
@@ -623,6 +624,7 @@ mod tests {
                 lang: random_opt(rng),
                 content_hash: random_opt(rng),
                 git_commit: random_opt(rng),
+                lines: None,
             })
             .collect();
         FullMemory {

@@ -564,3 +564,83 @@ fn root_and_home_are_never_anchor_roots() {
         assert!(recalla::anchor::project_dir(&home.to_string_lossy()).is_none());
     }
 }
+
+/// A project dir holding one config file of `n` distinct lines starting at `from`.
+fn config_project(from: usize, n: usize) -> (tempfile::TempDir, PathBuf) {
+    let tmp = tmp();
+    let project = fs::canonicalize(tmp.path()).unwrap();
+    write_config(&project, from, n);
+    (tmp, project)
+}
+
+fn write_config(project: &Path, from: usize, n: usize) {
+    let body: Vec<String> = (from..from + n)
+        .map(|i| format!("setting_{i}: value_{i}"))
+        .collect();
+    let body = body.join("\n");
+    fs::write(project.join("app.yaml"), body).unwrap();
+}
+
+fn remember_about_config(store: &mut Store, key: &str, anchors: &[Anchor]) -> String {
+    let uid = store
+        .insert(
+            &NewMemory {
+                kind: Kind::Gotcha,
+                text: "app.yaml retries are capped at three".into(),
+                scope: Scope::Project(key.into()),
+                confidence: 0.8,
+                importance: 1,
+            },
+            &Provenance::new(Origin::Remember),
+        )
+        .unwrap()
+        .uid()
+        .to_owned();
+    store.replace_anchors(&uid, anchors).unwrap();
+    uid
+}
+
+#[test]
+fn a_rewritten_file_flags_its_whole_file_memory_but_an_edit_does_not() {
+    let (_tmp, project) = config_project(0, 40);
+    let key = project.to_str().unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let anchors = anchor::resolve("app.yaml retries", &["app.yaml".into()], &project);
+    assert_eq!(anchors.len(), 1);
+    assert!(anchors[0].symbol.is_none() && anchors[0].lines.is_some());
+    let uid = remember_about_config(&mut store, key, &anchors);
+
+    write_config(&project, 1, 40);
+    assert_eq!(anchor::check(&mut store, key, None).unwrap().stale_new, 0);
+    assert_eq!(store.get(&uid).unwrap().unwrap().status, Status::Active);
+
+    write_config(&project, 30, 40);
+    assert_eq!(anchor::check(&mut store, key, None).unwrap().stale_new, 1);
+    assert_eq!(
+        store.get(&uid).unwrap().unwrap().status,
+        Status::NeedsReverify
+    );
+    let reason = store.anchors_for_project(key).unwrap()[0]
+        .3
+        .clone()
+        .unwrap();
+    assert!(reason.starts_with("file mostly rewritten"), "{reason}");
+}
+
+#[test]
+fn an_older_whole_file_anchor_gets_a_baseline_and_is_then_watched() {
+    let (_tmp, project) = config_project(0, 40);
+    let key = project.to_str().unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let uid = remember_about_config(&mut store, key, &[Anchor::new("app.yaml")]);
+
+    assert_eq!(anchor::check(&mut store, key, None).unwrap().stale_new, 0);
+    assert!(store.anchors_for_project(key).unwrap()[0].2.lines.is_some());
+
+    write_config(&project, 100, 40);
+    assert_eq!(anchor::check(&mut store, key, None).unwrap().stale_new, 1);
+    assert_eq!(
+        store.get(&uid).unwrap().unwrap().status,
+        Status::NeedsReverify
+    );
+}

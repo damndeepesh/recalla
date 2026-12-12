@@ -74,7 +74,9 @@ export const AGENT_LABEL = {
   mcp: "Agent (MCP)",
 };
 export const VIA_LABEL = {
-  hook: "Session start",
+  hook: "Hook (older)",
+  "session-start": "Session start",
+  "file-recall": "File recall",
   mcp: "Agent asked",
   cli: "Command line",
 };
@@ -86,6 +88,7 @@ export const ORIGIN = {
   extractor: "Learned from a session",
   backfill: "Learned from imported history",
   mirror: "Restored from the markdown mirror",
+  team: "Shared by a teammate",
 };
 
 /** One provenance entry: origin, agent, session link, file/commit, excerpt. */
@@ -110,6 +113,12 @@ export function provItem(p) {
 // ---- small pieces ----
 export const flag = (text, tone = "") => h("span", { class: `flag ${tone}` }, text);
 export const kindDot = (k) => h("span", { class: `kind kind-${k}` }, KIND_LABEL[k] ?? k);
+
+/** A teammate's memory: "Team" plus who shared it. Text only, so it's escaped. */
+export const teamFlag = (m) =>
+  m.origin === "team"
+    ? h("span", { class: "flag team", title: `Shared by ${m.team_author ?? "a teammate"}` }, `Team \u00b7 ${m.team_author ?? "unknown"}`)
+    : null;
 
 /** Status only when it needs a look: active memories show nothing. */
 export function statusFlag(status) {
@@ -464,6 +473,7 @@ export function memoryRow(m, { link, selected = false, showProject = true } = {}
       { class: "row-meta" },
       kindDot(m.kind),
       statusFlag(m.status),
+      teamFlag(m),
       showProject && "scope_project" in m ? projectChip(m.scope_project) : null,
     ),
     m.updated_at ? h("div", { class: "row-side" }, time(m.updated_at)) : null,

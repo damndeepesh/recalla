@@ -232,6 +232,71 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX memories_seen ON memories (seen_count DESC, id);
     CREATE INDEX memories_confidence ON memories (confidence DESC, id);
     CREATE INDEX provenance_session ON provenance (session_id, harness);",
+    // v9: opt-in LLM extractor checkpoint (single row) and provenance tag, so
+    // `why` and rebuild can tell LLM memories from rule memories.
+    "
+    CREATE TABLE llm_extract_state (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        last_event_id  INTEGER NOT NULL DEFAULT 0,
+        prompt_version INTEGER NOT NULL DEFAULT 0
+    );
+    ALTER TABLE provenance ADD COLUMN extractor TEXT NOT NULL DEFAULT 'rules';",
+    // v10: opt-in team sharing. NULL = private; otherwise when it was shared.
+    "ALTER TABLE memories ADD COLUMN shared_at INTEGER;",
+    // v11: agent trace. Which agent (NULL = the main agent) produced an event,
+    // plus the model and per-message token usage. All nullable: rows from
+    // before v11 stay valid. Claude sources are reset to be re-read so the
+    // next ingest backfills them (events are matched by source+line+seq).
+    "ALTER TABLE events ADD COLUMN agent_id TEXT;
+    ALTER TABLE events ADD COLUMN model TEXT;
+    ALTER TABLE events ADD COLUMN input_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN output_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN cache_read_tokens INTEGER;
+    ALTER TABLE events ADD COLUMN cache_creation_tokens INTEGER;
+    CREATE INDEX events_agent ON events (session_id, agent_id);
+    UPDATE sources SET identity = '' WHERE harness = 'claude-code';",
+    // v12: the provider message id, so usage counts once per (session, msg_id)
+    // across ingest batches. v11 usage may be double counted across batches:
+    // clear it for Claude and rescan so it is re-attached once.
+    "ALTER TABLE events ADD COLUMN msg_id TEXT;
+    -- Rebuilt to widen the via CHECK (session-start, file-recall).
+    CREATE TABLE injections_v12 (
+        id          INTEGER PRIMARY KEY,
+        at          INTEGER NOT NULL,
+        project     TEXT,
+        budget      INTEGER NOT NULL,
+        est_tokens  INTEGER NOT NULL,
+        memory_uids TEXT NOT NULL,
+        via         TEXT NOT NULL
+            CHECK (via IN ('cli','hook','session-start','file-recall','mcp')),
+        session_id  TEXT,
+        pack_text   TEXT,
+        candidate_count  INTEGER,
+        candidate_tokens INTEGER
+    );
+    INSERT INTO injections_v12 (id, at, project, budget, est_tokens, memory_uids, via,
+        session_id, pack_text, candidate_count, candidate_tokens)
+        SELECT id, at, project, budget, est_tokens, memory_uids, via,
+            session_id, pack_text, candidate_count, candidate_tokens FROM injections;
+    DROP TABLE injections;
+    ALTER TABLE injections_v12 RENAME TO injections;
+    CREATE INDEX injections_session ON injections (session_id);
+    CREATE INDEX events_msg ON events (session_id, msg_id) WHERE msg_id IS NOT NULL;
+    UPDATE events SET input_tokens = NULL, output_tokens = NULL,
+        cache_read_tokens = NULL, cache_creation_tokens = NULL
+        WHERE harness = 'claude-code';
+    UPDATE sources SET identity = '' WHERE harness = 'claude-code';",
+    // v13: stem memory text (porter) so `cached` finds `caching`. The
+    // triggers write by table name, so they keep working on the new table.
+    "DROP TABLE memories_fts;
+    CREATE VIRTUAL TABLE memories_fts USING fts5(
+        text, content='memories', content_rowid='id',
+        tokenize='porter unicode61'
+    );
+    INSERT INTO memories_fts (memories_fts) VALUES ('rebuild');",
+    // v14: line signature of a whole-file anchor, so a rewrite of the file
+    // can flag the memory. NULL until the next check fills it.
+    "ALTER TABLE anchors ADD COLUMN lines TEXT;",
 ];
 
 /// Schema version this build produces.
@@ -310,6 +375,35 @@ mod tests {
             .query_row("SELECT count(*) FROM memories_fts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn v13_reindexes_existing_memories_with_stemming() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 12).unwrap();
+        conn.execute_batch(
+            "INSERT INTO memories (uid, kind, text, scope_key, confidence, importance,
+                 created_at, updated_at, valid_from)
+             VALUES ('u1', 'gotcha', 'caching breaks retries', 'global', 0.5, 1, 1, 1, 1);",
+        )
+        .unwrap();
+        let count = |conn: &Connection, q: &str| -> i64 {
+            conn.query_row(
+                "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH ?1",
+                [q],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count(&conn, "cached"), 0);
+
+        migrate_to(&mut conn, 13).unwrap();
+        assert_eq!(count(&conn, "cached"), 1);
+        // Later writes still reach the index through the old triggers.
+        conn.execute("UPDATE memories SET text = 'pooled sockets leak'", [])
+            .unwrap();
+        assert_eq!(count(&conn, "cached"), 0);
+        assert_eq!(count(&conn, "pooling"), 1);
     }
 
     #[test]
@@ -587,5 +681,79 @@ mod tests {
             )
             .unwrap();
         assert_eq!(row, (5, 100, None, None, None, None));
+    }
+
+    #[test]
+    fn v10_events_survive_v11_with_null_trace_and_claude_sources_rescan() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 10).unwrap();
+        conn.execute(
+            "INSERT INTO sources (harness, path, identity, size, next_offset, updated_at)
+             VALUES ('claude-code', '/c', 'id', 1, 1, 0), ('codex', '/x', 'id', 1, 1, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO events (source_id, harness, session_id, line, seq, byte_offset,
+                 sidechain, kind, text) VALUES (1, 'claude-code', 's', 1, 0, 0, 0, 'user_text', 't')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(user_version(&conn), version());
+        let row: (Option<String>, Option<String>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT agent_id, model, input_tokens, cache_creation_tokens FROM events",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, None, None, None));
+        let ids: Vec<String> = conn
+            .prepare("SELECT identity FROM sources ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(ids, ["", "id"]);
+    }
+
+    #[test]
+    fn v11_usage_is_cleared_for_claude_and_rescanned_in_v12() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate_to(&mut conn, 11).unwrap();
+        conn.execute(
+            "INSERT INTO sources (harness, path, identity, size, next_offset, updated_at)
+             VALUES ('claude-code', '/c', 'id', 1, 1, 0), ('codex', '/x', 'id', 1, 1, 0)",
+            [],
+        )
+        .unwrap();
+        for (src, h) in [(1, "claude-code"), (2, "codex")] {
+            conn.execute(
+                "INSERT INTO events (source_id, harness, session_id, line, seq, byte_offset,
+                     sidechain, kind, text, input_tokens) VALUES (?1, ?2, 's', 1, 0, 0, 0, 'user_text', 't', 9)",
+                rusqlite::params![src, h],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        assert_eq!(user_version(&conn), version());
+        let rows: Vec<(Option<String>, Option<i64>)> = conn
+            .prepare("SELECT msg_id, input_tokens FROM events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(rows, [(None, None), (None, Some(9))]);
+        let ids: Vec<String> = conn
+            .prepare("SELECT identity FROM sources ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(ids, ["", "id"]);
     }
 }

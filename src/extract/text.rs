@@ -29,12 +29,19 @@ static BACKTICKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]+`").exp
 static LINE_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":\d+(?::\d+)?$").expect("valid regex"));
 
-/// Removes fenced code (triple-backtick and `~~~`), inline backtick spans longer than 40
+static PASTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<pasted_content[^>]*>.*?(?:</pasted_content[^>]*>|$)").expect("valid regex")
+});
+
+/// Removes `<pasted_content>` blocks (text the user pasted in, not wrote), fenced code
+/// (triple-backtick and `~~~`), inline backtick spans longer than 40
 /// chars, and lines that look like JSON/YAML dumps (start with `{`, `[` or
 /// `"key":`). Lines starting with a `[REDACTED:` marker are kept. An unclosed
-/// fence drops the rest of the text.
+/// fence or paste drops the rest of the text.
 #[must_use]
 pub fn strip_code(text: &str) -> String {
+    let text = PASTED.replace_all(text, "\n");
+    let text = text.as_ref();
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<&str> = None;
     for line in text.lines() {
@@ -266,6 +273,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn strips_pasted_content_but_keeps_the_users_own_words() {
+        let t = "Always run make check first.\n<pasted_content id=\"2f4c\"> warn: Please use a userland alternative instead. </pasted_content> thanks";
+        let s = strip_code(t);
+        assert!(s.contains("Always run make check first."));
+        assert!(!s.contains("userland"));
+        assert!(
+            strip_code("<pasted_content id=\"1\"> Please use x instead.")
+                .trim()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn strips_fenced_blocks_both_kinds() {

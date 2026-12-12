@@ -107,7 +107,7 @@ fn session_start_injects_pack_and_records_hook_injection() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(vias, ["hook"]);
+    assert_eq!(vias, ["session-start"]);
     let (session, pack, tokens): (String, String, i64) = conn
         .query_row(
             "SELECT session_id, pack_text, candidate_tokens FROM injections",
@@ -123,6 +123,56 @@ fn session_start_injects_pack_and_records_hook_injection() {
             .unwrap()
     );
     assert!(tokens > 0);
+}
+
+/// A memory anchored to code that changed outside any session (a pull,
+/// another editor) is flagged by the pack's own pre-check (`ops::pack_with`),
+/// so the session-start pack never serves it as current.
+#[test]
+fn session_start_flags_memories_whose_code_changed_outside_a_session() {
+    let env = Env::new();
+    let proj = tempfile::tempdir().unwrap();
+    let root = proj.path().canonicalize().unwrap();
+    let key = root.to_str().unwrap().to_owned();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn compute() -> u32 { 1 }\n").unwrap();
+
+    let text = "src/lib.rs `compute` always returns one";
+    let mut store = recalla::ops::open_or_create(&env.data).unwrap();
+    let new = NewMemory {
+        kind: Kind::Fact,
+        text: text.into(),
+        scope: Scope::Project(key.clone()),
+        confidence: 0.9,
+        importance: 3,
+    };
+    let recalla::store::Insert::Inserted(uid) = store
+        .insert(&new, &Provenance::new(Origin::Remember))
+        .unwrap()
+    else {
+        panic!("not inserted")
+    };
+    let paths = recalla::extract::text::path_tokens(text);
+    let anchors = recalla::anchor::resolve_with(text, &paths, &[], &root);
+    assert!(!anchors.is_empty(), "memory must be anchored");
+    store.replace_anchors(&uid, &anchors).unwrap();
+    // The baseline check records the current hash: still fresh.
+    recalla::anchor::check(&mut store, &key, None).unwrap();
+    drop(store);
+
+    let start = json!({"session_id": "s", "cwd": key, "source": "startup"}).to_string();
+    let before = String::from_utf8(hook(&env, "session-start", &start).stdout).unwrap();
+    assert!(before.contains("compute"), "{before}");
+    assert!(!before.contains("re-verify"), "{before}");
+
+    // Code changes outside any session (a pull, another editor).
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn compute() -> u32 { 2 + 2 }\n",
+    )
+    .unwrap();
+    let after = String::from_utf8(hook(&env, "session-start", &start).stdout).unwrap();
+    assert!(after.contains("re-verify"), "{after}");
 }
 
 #[test]
@@ -328,13 +378,7 @@ fn anchored_memory(env: &Env, text: &str, path: &str) -> String {
         .insert(&new, &Provenance::new(Origin::Remember))
         .unwrap();
     let uid = m.uid().to_owned();
-    let anchor = recalla::model::Anchor {
-        path: path.into(),
-        symbol: None,
-        lang: None,
-        content_hash: None,
-        git_commit: None,
-    };
+    let anchor = recalla::model::Anchor::new(path);
     store.add_anchor(&uid, &anchor).unwrap();
     uid
 }

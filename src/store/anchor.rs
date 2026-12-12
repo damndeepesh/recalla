@@ -20,7 +20,7 @@ impl Store {
             .conn
             .prepare_cached(
                 "SELECT m.uid, a.id, a.path, a.symbol, a.lang, a.content_hash, a.git_commit,
-                        a.stale_reason
+                        a.stale_reason, a.lines
                  FROM anchors a JOIN memories m ON m.id = a.memory_id
                  WHERE m.scope_project = ?1 AND m.status IN ('active', 'needs_reverify')
                  ORDER BY m.id, a.id",
@@ -32,6 +32,7 @@ impl Store {
                     lang: r.get(4)?,
                     content_hash: r.get(5)?,
                     git_commit: r.get(6)?,
+                    lines: r.get(8)?,
                 };
                 Ok((r.get(0)?, r.get(1)?, anchor, r.get(7)?))
             })?
@@ -55,8 +56,8 @@ impl Store {
         {
             let mut insert = tx.prepare_cached(
                 "INSERT OR IGNORE INTO anchors
-                     (memory_id, path, symbol, lang, content_hash, git_commit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     (memory_id, path, symbol, lang, content_hash, git_commit, lines)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             for a in anchors {
                 insert.execute(params![
@@ -65,11 +66,24 @@ impl Store {
                     a.symbol,
                     a.lang,
                     a.content_hash,
-                    a.git_commit
+                    a.git_commit,
+                    a.lines
                 ])?;
             }
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Stores the line signature of a whole-file anchor that had none.
+    ///
+    /// # Errors
+    /// `Sqlite` on failure. An unknown id is a no-op.
+    pub fn set_anchor_lines(&mut self, anchor_id: i64, lines: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE anchors SET lines = ?2 WHERE id = ?1 AND lines IS NULL",
+            params![anchor_id, lines],
+        )?;
         Ok(())
     }
 
