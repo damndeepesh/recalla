@@ -1,10 +1,11 @@
 updated: 2026-12-12
-milestone: v0.4 (dev)
+milestone: v0.5 (dev)
 branch: dev
 task: "quality pass 2026-12-12: stemmed search (D-043), whole-file staleness (D-044), pack latency fix, local LLM endpoint (D-045), Windows stack fix (D-046); merged and pushed to dev"
 plan: .agent/plans/team-sync.md
 status: done
 done:
+  - "2026-12-12 v0.4.0 released: chore/release-0.4.0 (PR #81, merged main's landing-page redesign into dev) -> dev -> main (PR #82), tag v0.4.0, 6 release assets, site deployed. crates.io publish skipped (not configured). PR #79 (0.3.3) superseded"
   - "2026-12-12 quality pass on dev (pushed): fix/fts-stemming (schema v13), feature/anchor-churn (v14 line signatures; membench staleness 0.17->0.24, usefulness 0.55->0.57), fix/pack-latency (session-start p95 24.9->17.4 ms; regression bisected to team-sync labels + D-042 guard + one_line), feature/llm-local-endpoint (extract --llm --endpoint/--model, loopback only), chore/robustness-tests (seeded random HTTP/MCP inputs), docs/roadmap-refresh, fix/windows-stack (Windows CI red since 12-05: main-thread stack overflow). make check 872, e2e 113/113. PLAN.md (untracked, owner asked not to commit) has the analysis and roadmap"
   - "2026-12-07 feature/memory-integrity (off dev, local): guard.rs (override/exfil/curl|sh), MCP remember refuses + stores at 0.7 and pack labels (agent), (Nd old) cue, membench poison 12/14 blocked + 8/8 benign kept, session-start staleness test (pack_with already pre-checks, no code change needed). Research: 5 Haiku scouts, synthesis in chat"
   - "2026-12-05 limit-fix round DONE: team-sync 935783f (21 e2e share/sync checks -> 109; retract bug fixed: only files this author wrote). agent-trace 7b53b86 rebased on it (schema v12 msg_id dedupe, via split session-start/file-recall, Codex+OpenCode tokens, nested-tree fix); both make check + e2e 109/109 green. Awaiting owner: merge to dev. (old note:) (a) e2e share/sync checks on feature/team-sync main tree (builder running); (b) agent-trace worktree: Codex+OpenCode token capture built (uncommitted, verified read-only on real data), msg_id dedupe v12 + via split + nested-tree real-data check by second builder (running). Do not commit worktree until both finish and make check is green"
@@ -23,7 +24,7 @@ done:
 next:
   - "hybrid retrieval: optional local embeddings (model2vec default vs bge-small ONNX: owner pick), RRF with FTS5, behind a cargo feature"
   - "measure extract --llm --endpoint quality with a real local model (no Ollama on this machine)"
-  - "real DB at ~/.local/share/recalla is schema v8: installed hook binary is stale; reinstall after the v0.4.0 release"
+  - "reinstall the local binary from v0.4.0 (real DB is schema v8)"
   - "membench has no tune split (0 tune probes): add one before fitting ranking weights"
   - "roadmap Next tier, one branch each: summary-first packs (REM-style), temporal validity (as-of), failure playbooks from diagnose, import from claude-mem/MEMORY.md/Cursor rules + export AGENTS.md; maybe `sync --init-lan` helper; save research to docs/research/"
   - "owner: merge feature/memory-integrity into dev (local)"
